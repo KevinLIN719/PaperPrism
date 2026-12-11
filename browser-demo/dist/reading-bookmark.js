@@ -47,9 +47,7 @@ function leaveReadingBookmark() {
   readingBookmarkPath='';bookmarkPopup.hidden=bookmarkRail.hidden=true;bookmarkPage=0;
 }
 function currentBookmarkPage() {
-  const top=$('#scroll').getBoundingClientRect().top;
-  const page=[...pagesEl.querySelectorAll('.page')].find(el=>el.getBoundingClientRect().bottom>top+40);
-  return page ? Number(page.dataset.page) : 0;
+  return currentReadingPage();
 }
 function updateBookmarkPage() {
   if (!readingBookmarkPath || readingBookmarkPath!==state.path) { bookmarkRail.hidden=true;return; }
@@ -92,7 +90,7 @@ function bookmarkPageNotes(page) {
 async function revealReadingBookmark(mark) {
   const figure=figureRecords.find(record=>record.id===mark.figureId);
   if (figure) { locateFigureRecord(figure); return; }
-  const idx=state.paras.findIndex(para=>mark.text && para.text===mark.text &&
+  const idx=state.paras.findIndex(para=>para.selectable!==false && mark.text && para.text===mark.text &&
     (Number(para.page)===mark.page || (para.rects || []).some(rect=>Number(rect.page)===mark.page)));
   if (idx>=0) { await revealPara(idx); return; }
   const scroll=$('#scroll'),page=pagesEl.querySelector(`.page[data-page="${mark.page}"]`);

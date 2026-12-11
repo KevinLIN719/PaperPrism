@@ -280,14 +280,15 @@ function locateFigureRecord(record) {
   if (!wrap) return;
   pagesEl.querySelectorAll('.figure-selection').forEach(el => el.remove());
   const box = document.createElement('div'); box.className = 'figure-selection';
-  placeFigureBox(box, record.bounds); wrap.appendChild(box);
-  box.scrollIntoView({block:'center', behavior:'smooth'});
+  placeFigureBox(box, record.location_bounds || record.bounds); wrap.appendChild(box);
+  box.scrollIntoView({block:'center', behavior:'auto'});
+  drawPage(Number(record.page));
 }
 function recordMatchesParagraph(record, p) {
   return (p.rects || []).some(r => {
     if (Number(r.page) !== record.page) return false;
     const size = state.sizes[String(record.page)] || [612,792];
-    const a = r.bbox.map((v,i) => v/size[i%2]), b = record.bounds;
+    const a = r.bbox.map((v,i) => v/size[i%2]), b = record.location_bounds || record.bounds;
     const intersection = Math.max(0, Math.min(a[2],b[2])-Math.max(a[0],b[0])) * Math.max(0, Math.min(a[3],b[3])-Math.max(a[1],b[1]));
     const smaller = Math.min((a[2]-a[0])*(a[3]-a[1]), (b[2]-b[0])*(b[3]-b[1]));
     return smaller > 0 && intersection/smaller > .25;
@@ -313,7 +314,7 @@ function paintFigureRecordTargets(wrap, pno) {
     target.className = 'figure-record-target';
     target.style.cssText = 'position:absolute;cursor:pointer;z-index:1';
     target.title = record.title + ' · 查看已有解读';
-    placeFigureBox(target, record.bounds);
+    placeFigureBox(target, record.location_bounds || record.bounds);
     target.onclick = e => {
       if (figureMode) return;
       e.stopPropagation();

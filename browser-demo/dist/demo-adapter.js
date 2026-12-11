@@ -32,7 +32,7 @@
         localStorage.setItem('paperprism-browser-records:'+d.id,JSON.stringify(p));
         return reply({ok:true,sha:d.id});
       }
-      if(route==='figure-catalogue')return reply({items:[]});
+      if(route==='figure-catalogue')return reply({error:'静态体验版不运行自动图表目录，请查看预生成图表示例；自动目录与表格读取请使用本地完整版。'},403);
       return reply({error:'浏览器体验版已锁定实时 AI 与联网操作，请查看预生成示例。完整版请从 github.com/KevinLIN719/PaperPrism 克隆到本地运行。'},403);
     }catch(e){return reply({error:e.message},400)}
   };

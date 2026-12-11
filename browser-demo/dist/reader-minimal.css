@@ -1,0 +1,46 @@
+/* Minimalist Flat theme over the existing reader and its full set of modules. */
+:root {
+  --bg:#f4f4f4;
+  --paper:#ffffff;
+  --ink:#171717;
+  --muted:#616161;
+  --line:#dedede;
+  --accent:#171717;
+  --hi:rgba(255,204,0,.25);
+  --button-ink:#202020;
+  --button-soft:#f1f1f1;
+  --button-hover:#e5e5e5;
+  --button-primary:#171717;
+}
+body {font-family:Inter,"Segoe UI","Microsoft YaHei",sans-serif;line-height:1.75}
+body #bar {background:#fff;padding:12px 18px;gap:8px 10px;border-color:#222}
+body #bar .brand {color:#111;font-size:19px;letter-spacing:-.7px}
+body #pick {max-width:320px}
+body #panel {background:#fff;border-color:#d5d5d5}
+body #tabs {background:#fff;padding-top:13px}
+body #tabs button.tab {border-radius:0;color:#555;padding:8px 11px}
+body #tabs button.tab.on {color:#111;background:#fff;box-shadow:inset 0 -2px #111}
+body button,
+body :is(#bar,#panel,#readalong-card,#delete-paper-dialog,.setacts,header) button,
+body :is(#pick,#pnum,textarea,input,select) {border-radius:0}
+body button:hover:not(:disabled),
+body :is(#bar,#panel,#readalong-card,header) button:hover:not(:disabled) {color:#111}
+body :is(#go,#askgo,#figure-explain,#repro-evaluate,#setsave):hover:not(:disabled),
+body button.primary:hover:not(:disabled),
+body #panel button.noteadd:hover:not(:disabled) {background:#333;color:white}
+body .page {background:#fff;box-shadow:none;border:0;outline:1px solid #ddd}
+body .hit {border-radius:0}
+body .hit.on {border-color:#ad8617}
+body .hit:hover {border-color:#b89b43}
+body #panel :is(.claim,.qhis,.notecard,.srcbox,.claim-evidence,.source-quote) {border-radius:0}
+body #panel button.cite,body #panel .source-quote {background:#f5f5f5;color:#222}
+body #panel .claim {background:#fff;color:#111;border-color:#ddd}
+body #panel .claim:hover {background:#f7f7f7}
+body #panel .claim em {color:#626262}
+body #kanshan .kanshan-speech {border-color:#999;border-radius:0}
+body #kanshan .kanshan-speech::before {border-color:#999}
+body #bookmark-popup {background:#fff;border-color:#888;border-radius:0;box-shadow:none}
+body #bookmark-popup textarea {border-radius:0}
+body #bookmark-colors button {border-radius:50%}
+.style-preview-back {font-size:12px;color:#555;margin-right:8px;text-decoration:underline;text-underline-offset:3px}
+@media(max-width:700px) {body #bar {padding:8px 12px;gap:5px 7px}body #pick {max-width:220px}}

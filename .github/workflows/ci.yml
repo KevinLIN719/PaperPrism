@@ -36,3 +36,9 @@ jobs:
         run: python -c "from pathlib import Path; import subprocess; files=sorted(Path('tools').glob('test_*.cjs')); [subprocess.run(['node',str(p)],check=True) for p in files]; print('Frontend scripts:',len(files))"
       - name: Public parse and table gold baselines
         run: python tools/check_public_samples.py
+      - name: Static demo assets and public cache
+        run: python tools/check_demo_assets.py
+      - name: Rebuild offline demo without private inputs
+        run: python tools/build_style_reader_preview.py
+      - name: Check generated demo is current
+        run: git diff --exit-code -- browser-demo/dist docs/frontend-style-preview/minimal.html docs/frontend-style-preview/reader-minimal
