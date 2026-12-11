@@ -3,6 +3,8 @@ import re
 
 import figure_catalogue
 import m1_parse
+import table_text_layout
+import table_regression_layout
 
 
 def normalized(box, page):
@@ -91,24 +93,30 @@ def assemble(segments):
               'rows':[row for segment in segments for row in segment['rows']] if compatible else []}
     result['message'] = ('已按原文列标题整理，重复表头仅显示一次；数据行均保留。' if compatible else
                          '各页列标题、单位或提取结构未能确认一致，已分开显示。')
+    if len(segments)==1 and segments[0].get('extraction')=='native_sparse_numbered_regression':
+        result['message'] = '已按原文模型列整理；空白位置保留，请对照原页核对。'
     return result
 
 
-def read_table(path, parsed, idx):
+def read_table(path, parsed, idx=None, item_id=None):
     items = figure_catalogue.catalogue(path, parsed)
-    by_idx = {item['idx']:item for item in items}
-    target = by_idx.get(idx)
+    by_id = {item['id']:item for item in items}
+    if item_id is not None:
+        target = by_id.get(item_id)
+    else:
+        matches = [item for item in items if type(idx) is int and item['idx'] == idx]
+        target = matches[0] if len(matches) == 1 else None
     if target is None or target['kind'] != 'table':
         raise ValueError('请选择自动目录中的表格')
-    group = {idx}
-    pending = [idx]
+    group = {target['id']}
+    pending = [target['id']]
     while pending:
-        current = by_idx[pending.pop()]
-        for other in current['continuations']:
+        current = by_id[pending.pop()]
+        for other in current['continuation_ids']:
             if other not in group:
                 group.add(other)
                 pending.append(other)
-    selected = sorted((by_idx[i] for i in group), key=lambda item:(item['page'], item['idx']))
+    selected = sorted((by_id[key] for key in group), key=lambda item:(item['page'], item['id']))
     if len(selected) > 12:
         raise ValueError('续表超过12页，请分段查看原页')
     # 同一页同号表注有歧义时，不选择其中一张冒充完整续表。
@@ -119,12 +127,36 @@ def read_table(path, parsed, idx):
         for item in selected:
             page = doc[item['page'] - 1]
             try:
-                found = page.find_tables()
-                segment = extract_segment(page, item, found.tables)
+                with figure_catalogue.upright_page(page, item.get('rotation', 0)) as (view, matrix):
+                    view_item = dict(item)
+                    view_item['regions'] = []
+                    for region in item['regions']:
+                        if region['page'] != item['page']:
+                            continue
+                        box = m1_parse.pymupdf.Rect([v*(page.rect.width if n % 2 == 0 else page.rect.height)
+                                                   for n, v in enumerate(region['bounds'])]) * matrix
+                        view_item['regions'].append({'page': item['page'], 'bounds': normalized(box, view)})
+                    found = view.find_tables()
+                    segment = extract_segment(view, view_item, found.tables)
+                    if not segment['rows']:
+                        recovered = (table_text_layout.read_ruled(view, view_item, normalized)
+                                     or table_text_layout.read_multiline_numeric(view, view_item, normalized)
+                                     or table_regression_layout.read(view, view_item, normalized)
+                                     or table_regression_layout.read_sparse(view, view_item, normalized)
+                                     or table_text_layout.read(view, view_item, normalized))
+                        if recovered:
+                            segment = recovered
+                    # Return all source-jump bounds in the original PDF coordinates.
+                    for record in [segment, *segment['rows']]:
+                        if record.get('bounds'):
+                            box = m1_parse.pymupdf.Rect([v*(view.rect.width if n % 2 == 0 else view.rect.height)
+                                                       for n, v in enumerate(record['bounds'])]) * (~matrix)
+                            record['bounds'] = normalized(box, page)
             except (ValueError, RuntimeError, AttributeError, IndexError, TypeError):
                 segment = {'idx':item['idx'], 'page':item['page'], 'caption':item['caption'],
                            'header':[], 'rows':[], 'bounds':None,
                            'warning':'本页原生表格提取未完成，请查看原页。'}
+            segment.update(item_id=item['id'], caption_bounds=item['caption_bounds'])
             segments.append(segment)
     return {'label':target['label'], **assemble(segments),
             'note':'仅提取PDF原生文字，不调用模型或OCR。空单元格按原样保留，表下注释及复杂结构请查看原页。'}

@@ -1,0 +1,24 @@
+{
+  "papers": {
+    "demo_papers/attention_1706.03762.pdf": {
+      "paras": 96,
+      "body_chars": 24252,
+      "text_sha256": "9698b03636f38a2119c5dedf03aabdc96b3dad0e5814ef49fc3820fc2717f91d"
+    },
+    "demo_papers/c4_nber_w31161.pdf": {
+      "paras": 209,
+      "body_chars": 77790,
+      "text_sha256": "24acbfac91228a40f13e26403a8cfab52ba3567aec54862d13e2ee520f4b5c63"
+    },
+    "demo_papers/resnet_1512.03385.pdf": {
+      "paras": 87,
+      "body_chars": 28349,
+      "text_sha256": "10f287464cacecc414f9740589706116671220deefdbc817c59b14fdddad8cd9"
+    },
+    "demo_papers/science.1133687.pdf": {
+      "paras": 17,
+      "body_chars": 12642,
+      "text_sha256": "71fad37db6172ae610ed95ccafe3af4a970d3b1fa5b54a20cf72f62accb698b3"
+    }
+  }
+}

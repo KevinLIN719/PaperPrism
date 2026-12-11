@@ -9,6 +9,11 @@ tableReaderDialog.style.cssText='width:min(1100px,calc(100vw - 40px));max-height
 document.body.appendChild(tableReaderDialog);
 let tableReaderRequest=0;
 function resetFigureCatalogue(){catalogueVersion++;cataloguePath='';cataloguePending=false;catalogueBody.replaceChildren();catalogueDrawer.open=false;tableReaderRequest++;tableReaderDialog.close();}
+function locateCatalogueItem(item) {
+  if (Number.isInteger(item.idx)) return revealPara(item.idx);
+  const bounds=item.caption_bounds || item.bounds;
+  if (bounds) locateFigureRecord({page:item.page,bounds});
+}
 async function openTableReader(item){
   const path=state.path,token=state.annoToken,request=++tableReaderRequest;
   const close=document.createElement('button');close.textContent='← 返回论文';close.onclick=()=>tableReaderDialog.close();
@@ -18,7 +23,7 @@ async function openTableReader(item){
   tableReaderDialog.replaceChildren(close,title,status,content);if(!tableReaderDialog.open)tableReaderDialog.showModal();
   const sourceButton=(text,source)=>{
     const button=document.createElement('button');button.textContent=text;
-    button.onclick=()=>{tableReaderDialog.close();if(source.bounds)locateFigureRecord(source);else revealPara(source.idx);};
+    button.onclick=()=>{tableReaderDialog.close();if(source.bounds)locateFigureRecord(source);else locateCatalogueItem(source);};
     return button;
   };
   function drawTable(header,rows){
@@ -42,7 +47,7 @@ async function openTableReader(item){
     table.appendChild(body);scroll.appendChild(table);content.appendChild(scroll);
   }
   try{
-    const response=await fetch('/api/table-read',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path,idx:item.idx})});
+    const response=await fetch('/api/table-read',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(item.id ? {path,item_id:item.id} : {path,idx:item.idx})});
     const data=await response.json();if(!response.ok || data.error)throw new Error(data.error || '表格读取失败');
     if(path!==state.path || token!==state.annoToken || request!==tableReaderRequest)return;
     status.textContent=`${data.message} ${data.note}`;
@@ -71,15 +76,18 @@ catalogueDrawer.addEventListener('toggle',async()=>{
     const data=await response.json();if(!response.ok || data.error)throw new Error(data.error || '目录生成失败');
     if(path!==state.path || token!==state.annoToken || version!==catalogueVersion)return;
     cataloguePath=path;catalogueBody.replaceChildren();
-    const hint=document.createElement('p');hint.className='hint';hint.textContent='范围来自现有图注热区，可能包含图注或相邻内容。子图入口定位标签，续表入口逐页查看。';catalogueBody.appendChild(hint);
+    const hint=document.createElement('p');hint.className='hint';hint.textContent='逐页索引包含正文、后置图表及附录。选区为自动候选，请核对范围；表格提取结果另行检查。';catalogueBody.appendChild(hint);
     for(const item of data.items){
       const row=document.createElement('details'),title=document.createElement('summary');title.textContent=`${item.label} · 第 ${item.page} 页${item.continued ? ' · 续表' : ''}`;row.appendChild(title);
       const caption=document.createElement('p');caption.textContent=item.caption;row.appendChild(caption);
       const button=(text,action)=>{const b=document.createElement('button');b.textContent=text;b.style.margin='3px';b.onclick=action;row.appendChild(b);return b;};
-      button('查看图注',()=>revealPara(item.idx));
-      if(item.kind==='table')button(item.continuations.length?'合并阅读续表':'阅读表格',()=>openTableReader(item));
+      button('查看图注',()=>locateCatalogueItem(item));
+      if(item.kind==='table')button((item.continuation_ids || item.continuations).length?'合并阅读续表':'阅读表格',()=>openTableReader(item));
+      if(item.geometry_status==='caption_only'){
+        const note=document.createElement('p');note.className='hint';note.textContent='已找到图注，图区边界尚未确认，可查看原页手动框选。';row.appendChild(note);
+      }
       item.regions.forEach((region,index)=>button(`选区 ${index+1}`,()=>{
-        figureSelection={...region,context:collectFigureContext(state.paras,region,state.sizes)};
+        figureSelection={...region,context:{...collectFigureContext(state.paras,region,state.sizes),item_id:item.id}};
         $('#figure-preview').hidden=true;$('#figure-preview').removeAttribute('src');$('#figure-result').replaceChildren();
         $('#figure-explain').hidden=false;$('#figure-explain').disabled=false;$('#figure-explain').textContent='解读图表';
         $('#figure-return').hidden=$('#figure-clear').hidden=false;
@@ -90,9 +98,11 @@ catalogueDrawer.addEventListener('toggle',async()=>{
         const size=state.sizes[String(panel.page)] || [612,792];
         locateFigureRecord({page:panel.page,bounds:panel.bbox.map((v,n)=>v/size[n%2])});
       });
-      for(const idx of item.continuations)button('查看续接页',()=>revealPara(idx));
+      if(item.continuation_ids){
+        for(const id of item.continuation_ids){const target=data.items.find(other=>other.id===id);if(target)button('查看续接页',()=>locateCatalogueItem(target));}
+      }else for(const idx of item.continuations)button('查看续接页',()=>revealPara(idx));
       catalogueBody.appendChild(row);
     }
-    if(!data.items.length)catalogueBody.textContent='当前解析未识别到图注，可继续手动框选。';
+    if(!data.items.length)catalogueBody.textContent='逐页扫描未找到可确认的图注，可继续手动框选。';
   }catch(error){if(version===catalogueVersion)catalogueBody.textContent=error.message || String(error);}finally{if(version===catalogueVersion)cataloguePending=false;}
 });

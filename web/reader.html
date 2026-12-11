@@ -411,6 +411,8 @@
 .setstat { font-size: 12px; color: #4b7a5a; }
 .setstat.bad { color: #a0402f; }
 </style>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/reader-minimal.css">
 </head>
 <body>
 
@@ -912,7 +914,7 @@ async function restoreBundle(b) {
   let annoableTotal = 0;
   let annoHave = 0;
   state.paras.forEach((p, i) => {
-    if (p.kind !== "body" || p.chars < 40) return;
+    if (p.selectable === false || p.kind !== "body" || p.chars < 40) return;
     annoableTotal++;
     if (state.annots[i]) annoHave++;
   });
@@ -1000,6 +1002,9 @@ async function renderPdf(url, npages, parseMs, t1, autoRun) {
 async function paintPages() {
   cancelFigureDrag();
   if (state.obs) state.obs.disconnect();
+  const selection = pagesEl.querySelector(".figure-selection");
+  const selectionPage = selection?.closest(".page")?.dataset.page;
+  const selectionCopy = selection?.cloneNode(false);
   pagesEl.innerHTML = "";
   state.drawn = new Set();
   pageBands = {};          // 换论文了，重新量每页的版心左边缘
@@ -1015,6 +1020,7 @@ async function paintPages() {
     wrap.style.width = Math.round(size[0] * state.zoom) + "px";
     wrap.style.height = Math.round(size[1] * state.zoom) + "px";
     wrap.dataset.page = pno;
+    if (Number(selectionPage) === pno && selectionCopy) wrap.appendChild(selectionCopy);
     pagesEl.appendChild(wrap);
   }
 
@@ -1037,18 +1043,34 @@ function setPageTotal(n) {
   const t = $("#ptot");
   if (t) t.textContent = "/ " + (n || "—");
 }
+// Advance once the next page's first two text lines enter the viewport.
+function currentReadingPage() {
+  const viewport = $("#scroll").getBoundingClientRect();
+  let page = 0;
+  for (const el of pagesEl.querySelectorAll(".page")) {
+    const rect = el.getBoundingClientRect();
+    if (rect.bottom <= viewport.top) continue;
+    if (rect.top >= viewport.bottom) break;
+    const number = Number(el.dataset.page);
+    if (!page) page = number;
+    let firstTextY = Infinity;
+    for (const para of state.paras) {
+      for (const region of para.rects || []) {
+        if (Number(region.page) === number) firstTextY = Math.min(firstTextY, region.bbox[1]);
+      }
+    }
+    const size = state.sizes[String(number)];
+    const textTop = Number.isFinite(firstTextY) && size ? firstTextY / size[1] * rect.height : 0;
+    if (rect.top + textTop + 24 <= viewport.bottom) page = number;
+  }
+  return page;
+}
 function updatePageMeter() {
   const inp = $("#pnum");
-  const pages = pagesEl.querySelectorAll(".page");
-  if (!inp || !pages.length) return;
-  const scTop = $("#scroll").getBoundingClientRect().top;
-  let cur = 1;
-  for (const el of pages) {
-    if (el.getBoundingClientRect().top - scTop <= 24) cur = Number(el.dataset.page);
-    else break;
-  }
-  inp.dataset.page = cur;
-  if (document.activeElement !== inp) inp.value = cur;
+  const page = currentReadingPage();
+  if (!inp || !page) return;
+  inp.dataset.page = page;
+  if (document.activeElement !== inp) inp.value = page;
 }
 function gotoPage(pno) {
   const n = state.doc ? state.doc.numPages : 0;
@@ -1066,7 +1088,9 @@ async function drawPage(pno) {
   if (!wrap) return;
   const size = state.sizes[String(pno)] || state.sizes["1"] || [612, 792];
 
-  const page = await state.doc.getPage(pno);
+  const doc = state.doc;
+  const page = await doc.getPage(pno);
+  if (doc !== state.doc || wrap !== pagesEl.querySelector('.page[data-page="' + pno + '"]')) return;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(size[0] * state.zoom * dpr);
@@ -1075,8 +1099,10 @@ async function drawPage(pno) {
 
   const viewport = page.getViewport({ scale: state.zoom * dpr });
   await page.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
+  if (doc !== state.doc || wrap !== pagesEl.querySelector('.page[data-page="' + pno + '"]')) return;
 
   state.paras.forEach((p, i) => {
+    if (p.selectable === false) return;
     p.rects.forEach((r) => {
       if (r.page !== pno) return;
       const b = r.bbox;
@@ -1100,6 +1126,7 @@ const KIND_CN = { body: "正文", heading: "小标题", caption: "图注 / 表�
 const DEBUG = /[?&]debug=1\b/.test(location.search);   // 锚点 JSON 只在 ?debug=1 时露出来
 
 function select(i) {
+  if (!state.paras[i] || state.paras[i].selectable === false) return;
   showTab("para");
   if (state.sel >= 0) {
     document.querySelectorAll(`.hit[data-i="${state.sel}"]`).forEach((el) => el.classList.remove("on"));
@@ -1140,22 +1167,42 @@ function select(i) {
     addBtn.addEventListener("click", async () => {
       const box = panel.querySelector("#notetext");
       const text = (box.value || "").trim();
-      if (!text) return;
+      if (!text || addBtn.disabled) return;
+      const path = state.path, notes = state.notes;
       addBtn.disabled = true;
-      const note = { id: "n" + Date.now(), idx: i, text, ts: Math.floor(Date.now() / 1000) };
-      state.notes.push(note);
-      await saveStore({ note });
-      select(i);                       // 重绘，笔记立刻出现在列表里
-      const again = panel.querySelector("#notetext");
-      if (again) again.focus();
+      const note = { id: crypto.randomUUID(), idx: i, text, ts: Math.floor(Date.now() / 1000) };
+      try {
+        const result = await saveStore({ note }, path);
+        if (!result || state.path !== path || state.notes !== notes) return;
+        notes.push(note);
+        if (state.sel === i) {
+          const draft = box.value.trim() === text ? "" : box.value;
+          select(i);
+          const again = panel.querySelector("#notetext");
+          if (again) {
+            again.value = draft;
+            again.focus();
+          }
+        }
+      } finally {
+        addBtn.disabled = false;
+      }
     });
   }
   panel.querySelectorAll(".notedel").forEach((b) => {
     b.addEventListener("click", async () => {
-      const nid = b.dataset.id;
-      state.notes = state.notes.filter((n) => n.id !== nid);
-      await saveStore({ del_note: nid });
-      select(i);
+      if (b.disabled) return;
+      const nid = b.dataset.id, path = state.path, notes = state.notes;
+      b.disabled = true;
+      try {
+        const result = await saveStore({ del_note: nid }, path);
+        if (!result || state.path !== path || state.notes !== notes) return;
+        const index = notes.findIndex((n) => n.id === nid);
+        if (index >= 0) notes.splice(index, 1);
+        if (state.sel === i) select(i);
+      } finally {
+        b.disabled = false;
+      }
     });
   });
 }
@@ -1180,7 +1227,7 @@ function renderNotes(i) {
 /* 跳到某一段：那一页可能还没画（懒渲染），先滚过去把它画出来再高亮 */
 async function revealPara(i) {
   const p = state.paras[i];
-  if (!p) return;
+  if (!p || p.selectable === false) return;
   const pno = (p.rects && p.rects[0] && p.rects[0].page) || p.page;
   const wrap = pagesEl.querySelector('.page[data-page="' + pno + '"]');
   if (wrap) wrap.scrollIntoView({ block: "start", behavior: "auto" });
@@ -1392,7 +1439,7 @@ let pageBands = {};   // 页号 -> [{x, n}] 该页所有「栏左边缘」候选
 function pageEdges(pno) {
   if (pageBands[pno]) return pageBands[pno];
   const buckets = new Map();   // 取整到 4pt 的左边缘 -> {sum, n}
-  state.paras.forEach((p) => p.rects.forEach((r) => {
+  state.paras.filter(p => p.selectable !== false).forEach((p) => p.rects.forEach((r) => {
     if (r.page !== pno) return;
     const k = Math.round(r.bbox[0] / 4) * 4;
     const b = buckets.get(k) || { sum: 0, n: 0 };
@@ -1437,7 +1484,7 @@ function paintMarks() {
     const i = Number(key);
     const a = state.annots[i];
     const p = state.paras[i];
-    if (!a || !a.role || !p) return;
+    if (!a || !a.role || !p || p.selectable === false) return;
     const perPage = {};
     p.rects.forEach((r) => { (perPage[r.page] = perPage[r.page] || []).push(r.bbox); });
     Object.keys(perPage).forEach((pk) => {
@@ -1552,12 +1599,12 @@ function renderLegend() {
   const el = document.querySelector("#legend");
   if (!el) return;
   const seen = {};
-  Object.values(state.annots).forEach(a => { if (a && a.role) seen[a.role] = (seen[a.role] || 0) + 1; });
+  Object.entries(state.annots).forEach(([i, a]) => { if (state.paras[i]?.selectable !== false && a && a.role) seen[a.role] = (seen[a.role] || 0) + 1; });
   const roles = ROLE_ORDER.filter(r => seen[r]);
   if (!roles.length) { el.style.display='none'; el.innerHTML=''; return; }
   const chip = (role, label, count) => `<button type="button" data-role="${role}" aria-pressed="${routeFilter === role}" class="${role ? 'mk-'+role : 'role-all'}${routeFilter === role ? ' on' : ''}">${label} ${count}</button>`;
   el.style.display='flex';
-  el.innerHTML = '<b>段落角色</b>' + chip('', '全部', state.paras.filter(p => p.kind === 'body').length)
+  el.innerHTML = '<b>段落角色</b>' + chip('', '全部', state.paras.filter(p => p.selectable !== false && p.kind === 'body').length)
     + roles.map(r => chip(r,r,seen[r])).join('') + '<span class="lg-hint">点击筛选，颜色对应原文页边标记</span>';
   el.querySelectorAll('button').forEach(button => button.onclick = () => {
     routeFilter = button.dataset.role;
@@ -1574,7 +1621,7 @@ function routeSections() {
   let cur = { title: "开篇", items: [] };
   secs.push(cur);
   state.paras.forEach((p, i) => {
-    if (!p || p.kind === "title") return;
+    if (!p || p.selectable === false || p.kind === "title") return;
     if (p.kind === "heading") {                       // 章节标题 → 新分组
       cur = { title: (p.text || "").trim() || "（无标题）", items: [] };
       secs.push(cur);
@@ -1667,7 +1714,7 @@ async function annotateAll() {
   state.paras.forEach((p, i) => {
     // 只要是有正文的段就标 —— 短段（被图表/换页切开的半句）也有角色，
     // 漏标就会在页边上留一段没有色条的空白，读者会以为是 bug。
-    if (p.kind === "body" && p.chars >= 40) list.push(i);
+    if (p.selectable !== false && p.kind === "body" && p.chars >= 40) list.push(i);
   });
   const all = list.slice(0, 400);          // 上限只是防跑飞：正常论文 100–200 段
   if (!all.length) return;

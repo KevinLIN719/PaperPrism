@@ -1,0 +1,37 @@
+{
+  "scope": "Native cells checked against rendered upright physical pages 54 and 55; empty strings are visible blank positions, not zeros.",
+  "tables": [
+    {
+      "number": "2", "page": 54,
+      "header": ["VARIABLES", "(1)\nRes./Hr", "(2)\nRes./Hr", "(3)\nRes./Hr", "(4)\nLog(Res./Hr)", "(5)\nLog(Res./Hr)", "(6)\nLog(Res./Hr)"],
+      "rows": [
+        ["Post AI X Ever Treated", "0.468***", "0.371***", "0.301***", "0.221***", "0.180***", "0.138***"],
+        ["", "(0.0542)", "(0.0520)", "(0.0498)", "(0.0211)", "(0.0188)", "(0.0199)"],
+        ["Ever Treated", "0.109*", "", "", "0.0572*", "", ""],
+        ["", "(0.0582)", "", "", "(0.0316)", "", ""],
+        ["Observations", "13,225", "12,328", "12,328", "12,776", "11,904", "11,904"],
+        ["R-squared", "0.250", "0.563", "0.575", "0.260", "0.571", "0.592"],
+        ["Year Month FE", "YES", "YES", "YES", "YES", "YES", "YES"],
+        ["Location FE", "YES", "YES", "YES", "YES", "YES", "YES"],
+        ["Agent FE", "-", "YES", "YES", "-", "YES", "YES"],
+        ["Agent Tenure FE", "-", "-", "YES", "-", "-", "YES"],
+        ["DV Mean", "2.121", "2.174", "2.174", "", "", ""]
+      ]
+    },
+    {
+      "number": "3", "page": 55,
+      "header": ["VARIABLES", "(1)\nAHT", "(2)\nCalls/Hr", "(3)\nRes. Rate", "(4)\nNPS", "(5)\nLog(AHT)", "(6)\nLog(Calls/Hr)", "(7)\nLog(Res. Rate)", "(8)\nLog(NPS)"],
+      "rows": [
+        ["Post AI X Ever Treated", "-3.750***", "0.366***", "0.0128*", "-0.128", "-0.0851***", "0.149***", "0.00973*", "-0.000406"],
+        ["", "(0.476)", "(0.0363)", "(0.00717)", "(0.660)", "(0.0110)", "(0.0142)", "(0.00529)", "(0.00915)"],
+        ["Observations", "21,885", "21,885", "12,328", "12,578", "21,885", "21,885", "11,904", "12,188"],
+        ["R-squared", "0.590", "0.564", "0.369", "0.525", "0.622", "0.610", "0.394", "0.565"],
+        ["Year Month FE", "YES", "YES", "YES", "YES", "YES", "YES", "YES", "YES"],
+        ["Location FE", "YES", "YES", "YES", "YES", "YES", "YES", "YES", "YES"],
+        ["Agent FE", "YES", "YES", "YES", "YES", "YES", "YES", "YES", "YES"],
+        ["Agent Tenure FE", "YES", "YES", "YES", "YES", "YES", "YES", "YES", "YES"],
+        ["DV Mean", "40.65", "2.557", "0.821", "79.58", "", "", "", ""]
+      ]
+    }
+  ]
+}

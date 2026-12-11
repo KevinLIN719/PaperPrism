@@ -26,5 +26,10 @@ vm.createContext(context);vm.runInContext(fs.readFileSync('web/figure-catalogue.
   await context.openTableReader({idx:3,label:'Table 1'});
   assert(all(dialog).some(e=>e.textContent==='单位不同'));
   context.resetFigureCatalogue();assert(!dialog.open);
+  await context.openTableReader({id:'table-1-p2-stable',idx:null,label:'Table 1'});
+  assert.strictEqual(requests.at(-1).payload.item_id,'table-1-p2-stable');
+  assert(!('idx' in requests.at(-1).payload));
+  context.locateCatalogueItem({idx:null,page:53,caption_bounds:[.1,.2,.7,.3]});
+  assert.strictEqual(jumps.at(-1).page,53);
   console.log('PASS merged/separate table display, row source jump and paper-switch cleanup');
 })().catch(error=>{console.error(error);process.exitCode=1;});

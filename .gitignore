@@ -60,3 +60,16 @@ docs/archive/
 
 # Browser demo bundles the three public sample PDFs.
 !browser-demo/dist/*.pdf
+
+# Local maintenance records and diagnostics stay on the workstation.
+/docs/维护计划.md
+/docs/PDF图表适配与验收.md
+/kanshan-idle.png
+/kanshan-reading.png
+/paperprism-browser-demo.zip
+/docs/frontend-style-preview/previews/*
+!/docs/frontend-style-preview/previews/warm.png
+!/docs/frontend-style-preview/previews/minimal.png
+!/docs/frontend-style-preview/previews/clean.png
+!/docs/frontend-style-preview/previews/dark.png
+!docs/frontend-style-preview/reader-minimal/*.pdf

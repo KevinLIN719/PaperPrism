@@ -25,7 +25,7 @@ function buildTaskGuide(paras, annots, goal) {
   });
   return (READING_TASKS[goal] || READING_TASKS.screen).map(step => {
     const candidates = paras.map((p,i) => {
-      if (!p || p.kind !== (step.kind || 'body') || used.has(i)) return null;
+      if (!p || p.selectable === false || p.kind !== (step.kind || 'body') || used.has(i)) return null;
       const a = annots[i] || {};
       const role = (step.roles || []).includes(a.role);
       const term = step.terms.test(p.text || '');

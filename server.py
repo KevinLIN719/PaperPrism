@@ -48,6 +48,7 @@ DEMO = os.environ.get("PAPERPRISM_DEMO") == "1"
 # 批注是 2 个并发 worker 一批一批回写的，store.merge 是「读文件 → 改 → 写回」，
 # 不加锁就会互相覆盖（丢批注）。所有书库写入都走这把锁。
 _STORE_LOCK = threading.Lock()
+_UPLOAD_LOCK = threading.Lock()
 
 MIME = {
     ".html": "text/html; charset=utf-8",
@@ -85,6 +86,7 @@ def parse_request(payload):
             "kind": p["kind"],
             "chars": len(p["text"]),
             "rects": p.get("rects", []),
+            **({"selectable":False} if p.get("selectable") is False else {}),
             **({"figure_rects":p["figure_rects"]} if p.get("figure_rects") else {}),
             "text": p["text"],
             "anchor": anchor_of(i, p["text"]),
@@ -362,29 +364,67 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_file(target)
 
     def handle_upload(self):
-        """body 是 PDF 原始字节，文件名放在 X-Filename 头里（前端 encodeURIComponent 过）。"""
+        import tempfile
+        from urllib.parse import unquote
+
         try:
-            from urllib.parse import unquote
+            length = int(self.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError, OverflowError):
+            return self.send_json({"error": "无效的 Content-Length"}, 400)
+        if length <= 0:
+            return self.send_json({"error": "空文件"}, 400)
+        if length > 80 * 1024 * 1024:
+            return self.send_json({"error": "文件太大（>80MB）"}, 400)
+
+        try:
             name = unquote(self.headers.get("X-Filename") or "upload.pdf")
             name = os.path.basename(name).replace("\\", "_").strip() or "upload.pdf"
             if not name.lower().endswith(".pdf"):
                 name += ".pdf"
-            n = int(self.headers.get("Content-Length") or 0)
-            if n <= 0:
+            if "\x00" in name:
+                return self.send_json({"error": "文件名无效"}, 400)
+
+            data = self.rfile.read(length)
+            if not data:
                 return self.send_json({"error": "空文件"}, 400)
-            if n > 80 * 1024 * 1024:
-                return self.send_json({"error": "文件太大（>80MB）"}, 400)
+            if len(data) != length:
+                return self.send_json({"error": "上传内容不完整，请重新上传"}, 400)
+
+            # PyMuPDF can recognize other document formats and repair damaged PDFs.
+            # Require an actual PDF that opens without repair and is readable now.
+            try:
+                with m1_parse.pymupdf.open(stream=data, filetype="pdf") as document:
+                    if not document.is_pdf:
+                        return self.send_json({"error": "文件不是有效的 PDF"}, 400)
+                    if document.needs_pass:
+                        return self.send_json({"error": "不支持加密 PDF，请先移除密码"}, 400)
+                    if document.is_repaired or document.page_count <= 0:
+                        return self.send_json({"error": "PDF 已损坏或没有页面"}, 400)
+                    document.load_page(0)
+            except Exception:
+                return self.send_json({"error": "文件不是可读取的完整 PDF"}, 400)
+
             os.makedirs(IMPORT_DIR, exist_ok=True)
             stem, ext = os.path.splitext(name)
-            target = os.path.join(IMPORT_DIR, name)
-            k = 1
-            while os.path.exists(target):           # 同名就加后缀，不覆盖
-                target = os.path.join(IMPORT_DIR, "%s-%d%s" % (stem, k, ext))
-                k += 1
-            data = self.rfile.read(n)
-            with open(target, "wb") as f:
-                f.write(data)
-            base = os.path.basename(target)
+            # Keep incomplete files out of PDF listings. Serialize publication so two
+            # request threads never choose the same available filename.
+            staged = None
+            try:
+                with tempfile.NamedTemporaryFile(dir=IMPORT_DIR, suffix=".tmp", delete=False) as output:
+                    staged = output.name
+                    output.write(data)
+                with _UPLOAD_LOCK:
+                    base = name
+                    suffix = 1
+                    while os.path.lexists(os.path.join(IMPORT_DIR, base)):
+                        base = "%s-%d%s" % (stem, suffix, ext)
+                        suffix += 1
+                    os.replace(staged, os.path.join(IMPORT_DIR, base))
+                    staged = None
+            finally:
+                if staged is not None:
+                    os.unlink(staged)
+
             return self.send_json({
                 "path": "papers/imported/" + base,
                 "name": base,
@@ -428,13 +468,16 @@ class Handler(SimpleHTTPRequestHandler):
                 sha,full,rel = paper_sha(payload)
                 parsed = parse_cached(payload)
                 idx = payload.get('idx')
-                if type(idx) is not int:
+                identifier = payload.get('item_id')
+                if identifier is not None and (not isinstance(identifier, str) or not identifier or len(identifier) > 120):
+                    raise ValueError('表格标识无效')
+                if identifier is None and type(idx) is not int:
                     raise ValueError('表格段号无效')
-                return self.send_json(table_reader.read_table(full, parsed, idx))
+                return self.send_json(table_reader.read_table(full, parsed, idx, item_id=identifier))
             if route == '/api/figure-catalogue':
                 sha,full,rel=paper_sha(payload)
                 parsed=parse_cached(payload)
-                return self.send_json({'items':figure_catalogue.catalogue(full,parsed)})
+                return self.send_json({'index_version':figure_catalogue.INDEX_VERSION,'items':figure_catalogue.catalogue(full,parsed)})
             if route == '/api/compare':
                 paths = payload.get('paths')
                 if not isinstance(paths,list) or not 2 <= len(paths) <= 3 or any(not isinstance(path,str) for path in paths) or len(set(paths)) != len(paths):

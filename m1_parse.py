@@ -279,18 +279,24 @@ def _figure_regions_grid(page):
 
     为什么不用「把绘图矩形聚簇」：很多图（散点、波形、虚线）是画布上成百上千个
     小 dot，单个矩形很小、彼此不重叠，按矩形聚簇只能拼出半张图。
-    这里改成栅格法：把图片和绘图标记都打到 6pt 的网格上，膨胀三格（18pt）后取连通块，
-    连通块的包围盒就是图区——散点云、多面板、图例都能连成一片。
+    这里改成栅格法：把图片和绘图标记打到 6pt 网格，膨胀后确定连通关系。
+    输出范围取原始图元的包围盒，避免把用于连接的空白网格也作为图区。
     """
     W, H = page.rect.width, page.rect.height
     cell = 6.0
     nx, ny = int(W / cell) + 1, int(H / cell) + 1
     grid = [[0] * nx for _ in range(ny)]
+    sources = {}
 
     def _mark(x0, y0, x1, y1):
-        for yy in range(max(0, int(y0 // cell)), min(ny - 1, int(y1 // cell)) + 1):
+        left, right = max(0, int(x0 // cell)), min(nx - 1, int(x1 // cell))
+        top, bottom = max(0, int(y0 // cell)), min(ny - 1, int(y1 // cell))
+        if left > right or top > bottom:
+            return
+        sources.setdefault((top, left), []).append((x0, y0, x1, y1))
+        for yy in range(top, bottom + 1):
             row = grid[yy]
-            for xx in range(max(0, int(x0 // cell)), min(nx - 1, int(x1 // cell)) + 1):
+            for xx in range(left, right + 1):
                 row[xx] = 1
 
     try:
@@ -341,23 +347,23 @@ def _figure_regions_grid(page):
                 continue
             stack = [(yy, xx)]
             seen[yy][xx] = 1
-            x0 = x1 = xx
-            y0 = y1 = yy
+            original = []
             n = 0
             while stack:
                 cy, cx = stack.pop()
                 n += 1
-                if cx < x0: x0 = cx
-                if cx > x1: x1 = cx
-                if cy < y0: y0 = cy
-                if cy > y1: y1 = cy
+                original.extend(sources.get((cy, cx), []))
                 for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
                     y2, x2 = cy + dy, cx + dx
                     if 0 <= y2 < ny and 0 <= x2 < nx and grid[y2][x2] and not seen[y2][x2]:
                         seen[y2][x2] = 1
                         stack.append((y2, x2))
-            bx0, by0 = x0 * cell, y0 * cell
-            bx1, by1 = (x1 + 1) * cell, (y1 + 1) * cell
+            if not original:
+                continue
+            bx0 = max(0, min(r[0] for r in original))
+            by0 = max(0, min(r[1] for r in original))
+            bx1 = min(W, max(r[2] for r in original))
+            by1 = min(H, max(r[3] for r in original))
             if bx1 - bx0 < 30 or by1 - by0 < 30:
                 continue
             # v12c：单块阈值放宽（多面板图的一块可能只有 2000pt²），靠后面的「并排/上下」
@@ -431,6 +437,44 @@ def _inside_region(bbox, regions, inset=2.0):
         if rx0 + inset <= cx <= rx1 - inset and ry0 + inset <= cy <= ry1 - inset:
             return True
     return False
+
+
+def figure_label_boxes(page, regions, caption_box, caption_size):
+    """Include small panel headings and legends around the associated graphic."""
+    if not regions or not caption_size:
+        return []
+    area = pymupdf.Rect(regions[0])
+    for region in regions[1:]:
+        area |= pymupdf.Rect(region)
+    labels = []
+    for block in page.get_text('dict').get('blocks', []):
+        for line in block.get('lines', []):
+            spans = line.get('spans', [])
+            text = ''.join(s['text'] for s in spans).strip()
+            box = pymupdf.Rect(line['bbox'])
+            if (not text or len(text) > 180 or not spans
+                    or max(s['size'] for s in spans) > caption_size * .95
+                    or re.match(r'^(?:Fig(?:ure)?\.?|Table)\s*\d', text, re.I)):
+                continue
+            if not (area.x0-30 <= box.x0 and box.x1 <= area.x1+30
+                    and area.y0-40 <= box.y0 and box.y1 <= area.y1+40):
+                continue
+            if (box & pymupdf.Rect(caption_box)).get_area() > 0:
+                continue
+            labels.append([round(v, 1) for v in box])
+    for drawing in page.get_drawings():
+        box = pymupdf.Rect(drawing['rect'])
+        swatch = (box.height <= 2 and 4 <= box.width <= 45) or (box.width <= 2 and 4 <= box.height <= 45)
+        if not swatch:
+            continue
+        if not (area.x0-30 <= box.x0 and box.x1 <= area.x1+30
+                and area.y0-40 <= box.y0 and box.y1 <= area.y1+40):
+            continue
+        stroke = max(.5, (drawing.get('width') or 0)/2)
+        box = pymupdf.Rect(box.x0-stroke, box.y0-stroke, box.x1+stroke, box.y1+stroke)
+        if (box & pymupdf.Rect(caption_box)).get_area() == 0:
+            labels.append([round(v, 1) for v in box])
+    return labels
 
 
 def _union_region(bbox, regions, gap=None):
@@ -1745,7 +1789,25 @@ LAST_EMPTY_REASON = None
 # 解析规则的版本号：改了分段/分类规则就 +1，服务端据此把旧书库里的解析结果判为过期、
 # 重新解析并重新批注（否则修好的分类逻辑对已经解析过的论文不生效）。
 PARSE_VERSION = 15
-GEOMETRY_VERSION = 2
+GEOMETRY_VERSION = 4
+
+
+def nonreading_regions(page):
+    """Identify author rosters and native contents rows without renumbering paragraphs."""
+    blocks = page.get_text('blocks')
+    text = '\n'.join(b[4] for b in blocks)
+    contents = (len(re.findall(r'(?:\.\s*){4,}', text)) >= 3
+                and len(re.findall(r'\b\d{1,3}\s*(?=\n|$)', text)) >= 3)
+    regions = []
+    for block in blocks:
+        value = block[4].strip()
+        authors = (page.number == 0 and value.count(',') >= 2
+                   and len(re.findall(r"\b[A-Z][A-Za-z'-]+(?:\s+[A-Z][A-Za-z'-]+){1,3}\d", value)) >= 3)
+        entry = contents and (value.lower() in ('contents', 'table of contents', '目录')
+                              or bool(re.search(r'\b\d{1,3}$', value)))
+        if authors or entry:
+            regions.append(pymupdf.Rect(block[:4]))
+    return regions
 
 
 def _rects_of(b):
@@ -1757,11 +1819,11 @@ def _rects_of(b):
 # ---------------------------------------------------------------- 表格
 
 def table_caption_rects(page, text):
-    """用表注、同宽细横线和数字行定位简式表格，不借用邻栏图形。
+    """用表注、同宽横线及数字行或多列表头定位表格，不借用邻栏图形。
 
     仅在几何与文字证据齐备时覆盖旧图区；不改变正文切段或段号。
     """
-    if not re.match(r"^Table\s+(?:\d+|[IVX]+)\b", text, re.I):
+    if not re.match(r"^Table\s+(?:[A-Z]\.\s*)?(?:\d+(?:\.\d+)?|[IVX]+)\b", text, re.I):
         return None
     norm = lambda s: re.sub(r"\s+", "", s).lower()
     head = norm(text)[:60]
@@ -1785,7 +1847,10 @@ def table_caption_rects(page, text):
                 continue
             x0, x1 = sorted((a.x,b.x))
             width = x1-x0
-            if abs(x0-cap.x0) > 12 or not .65*cap.width <= width <= 1.3*cap.width:
+            left_aligned = abs(x0-cap.x0) <= 12
+            centered = abs((x0+x1-cap.x0-cap.x1)/2) <= 12
+            if (not (left_aligned or centered) or width < .45*cap.width
+                    or width > page.rect.width*.9):
                 continue
             rules.append((x0,(a.y+b.y)/2,x1))
     choices = []
@@ -1798,14 +1863,28 @@ def table_caption_rects(page, text):
             if not (below or above):
                 continue
             x0, x1 = min(top[0],bottom[0]), max(top[2],bottom[2])
+            if any(re.match(r'^\s*(?:Table|Fig(?:ure)?\.?)\s*\d+\b', b[4], re.I)
+                   and head not in norm(b[4]) and top[1] <= b[1] < bottom[1]
+                   and min(x1, b[2]) - max(x0, b[0]) > 10 for b in blocks):
+                continue
             lo, hi = (cap.y1,bottom[1]+2) if below else (top[1]-30,cap.y0)
             rows = [b for b in blocks if b[0] >= x0-3 and b[2] <= x1+3
                     and b[1] >= lo-1 and b[3] <= hi+1]
             content = "\n".join(b[4] for b in rows)
-            if len(re.findall(r"\b\d+(?:\.\d+)?\b",content)) < 6:
+            header_rules = [r for r in rules if top[1]+3 < r[1] < min(top[1]+30, bottom[1])]
+            header_columns = set()
+            if header_rules:
+                header_end = min(r[1] for r in header_rules)
+                for block in page.get_text('dict', clip=pymupdf.Rect(x0, top[1], x1, header_end)).get('blocks', []):
+                    for line in block.get('lines', []):
+                        for span in line.get('spans', []):
+                            if span['flags'] & 16 and len(span['text'].strip()) > 2:
+                                header_columns.add(round(span['bbox'][0]/20))
+            text_table = len(header_columns) >= 2
+            if not text_table and len(re.findall(r"\b\d+(?:\.\d+)?\b",content)) < 6:
                 continue
             # 不跨过长篇正文去找远处的横线。
-            if any(len(b[4]) > 500 and len(re.findall(r"\b\d",b[4])) < 4 for b in rows):
+            if not text_table and any(len(b[4]) > 500 and len(re.findall(r"\b\d",b[4])) < 4 for b in rows):
                 continue
             y0 = min([top[1]]+[b[1] for b in rows])
             y1 = max([bottom[1]]+[b[3] for b in rows])
@@ -1820,23 +1899,28 @@ def table_caption_rects(page, text):
 
 
 def refresh_caption_geometry(path, parsed):
-    """按同页同文更新所有图表定位，不失效摘要／批注或更改段号。"""
+    """按同页同文更新交互标记和图表定位，保留摘要、批注与段号。"""
     if parsed.get("geometry_version",0) >= GEOMETRY_VERSION:
         return False
-    old_captions = [p for p in parsed.get("paras",[]) if p.get("kind") == "caption"]
     norm = lambda text: re.sub(r'\s+', '',text)
     # 解析器的页面尺寸字典可能被内存缓存引用，升级坐标不能污染其它论文。
     sizes, cols = dict(LAST_PAGE_SIZES),dict(LAST_PAGE_COLS)
     try:
-        fresh = [p for p in parse_pdf(path) if p["kind"] == "caption"] if old_captions else []
+        fresh = parse_pdf(path) if parsed.get("paras") else []
     finally:
         LAST_PAGE_SIZES.clear()
         LAST_PAGE_SIZES.update(sizes)
         LAST_PAGE_COLS.clear()
         LAST_PAGE_COLS.update(cols)
-    for p in old_captions:
+    for p in parsed.get("paras", []):
         matches = [q for q in fresh if q["page"] == p["page"] and norm(q["text"]) == norm(p["text"])]
         if len(matches) != 1:
+            continue
+        if matches[0].get("selectable") is False:
+            p["selectable"] = False
+        else:
+            p.pop("selectable", None)
+        if p["kind"] != "caption":
             continue
         p["rects"] = matches[0]["rects"]
         if matches[0].get("figure_rects"):
@@ -2008,6 +2092,7 @@ def parse_pdf(path, only_page=None):
     LAST_PAGE_SIZES.clear()
     LAST_PAGE_COLS.clear()
     result = []
+    nonreading = {}
     in_refs = False
     refs_by_hint = False           # True = in_refs 是「小字 + 年份」启发式置的，可被撤销
     seen_refs_heading = False      # 见过真正的 References 标题后，小字启发式才完全放开
@@ -2018,6 +2103,7 @@ def parse_pdf(path, only_page=None):
         if only_page and pno != only_page:
             continue
         raw_chars += len(page.get_text("text"))
+        nonreading[pno] = nonreading_regions(page)
         regions = _figure_regions(page)          # v12：图/表区域，用来切开绕图的段落
         grid_regions = _absorb_labels(page, _figure_regions_grid(page))  # 栅格版：散点/波形图连得更全，给图注并框用
         blocks = page_blocks(page, regions, math_subscripts)
@@ -2115,6 +2201,9 @@ def parse_pdf(path, only_page=None):
                     region = pymupdf.Rect(rr)
                     if any((region & other).get_area() > other.get_area()*.1 for other in other_captions):
                         continue
+                    if region.y1 < cb[1] and any(b[1] >= region.y1 and b[3] <= cb[1]
+                            and len(b[4]) > 180 and prose_score(b[4]) > .8 for b in page.get_text('blocks')):
+                        continue
                     pool.append([round(v,1) for v in rr])
 
                 def _cut(g, hole):
@@ -2137,7 +2226,7 @@ def parse_pdf(path, only_page=None):
                             if (r[2] - r[0]) >= 10 and (r[3] - r[1]) >= 10
                             and (r[2] - r[0]) * (r[3] - r[1]) >= 2500]
 
-                def _related(a, b, gap=CAP_UNION_GAP + 4):
+                def _related(a, b, gap=CAP_UNION_GAP + 40):
                     y_ov = min(a[3], b[3]) - max(a[1], b[1])
                     x_ov = min(a[2], b[2]) - max(a[0], b[0])
                     same_row = y_ov >= 0.6 * min(a[3] - a[1], b[3] - b[1])
@@ -2161,6 +2250,7 @@ def parse_pdf(path, only_page=None):
                 figs = []
                 for g in near[1:]:
                     figs.extend(_cut(g, cb))
+                figs.extend(figure_label_boxes(page, figs, cb, para.get('fs', 0)))
                 # 图区彼此合并（同一张图的多块面板），但绝不并进图注框
                 merged = True
                 while merged:
@@ -2217,6 +2307,10 @@ def parse_pdf(path, only_page=None):
     final = rejoin_unfinished(rejoin_fragments(drop_metadata(
         merge_across_pages(drop_toc_headings(result)))))
     for para in final:
+        rects = para.get("rects", [])
+        if rects and all(any((pymupdf.Rect(r["bbox"]) & excluded).get_area() >= pymupdf.Rect(r["bbox"]).get_area() * .8
+                             for excluded in nonreading.get(r["page"], [])) for r in rects):
+            para["selectable"] = False
         para["rects"] = merge_overlapping_rects(coalesce_rects(para.get("rects", [])))
         for page_no, original, marked, bbox in math_subscripts:
             if any(r['page'] == page_no and r['bbox'][0] <= bbox[0] + 1 and r['bbox'][2] >= bbox[2] - 1

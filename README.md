@@ -118,7 +118,7 @@ python tools/check.py
 退出码 0 才算过。三关：
 
 1. `ruff check .`（规则在 `ruff.toml`，只收「一定是 bug」的规则，不含任何风格规则）
-2. 4 篇固定样本的解析冒烟：段数和正文字符数必须与 `tools/check_baseline.json` 完全相等
+2. 基线中固定样本的解析冒烟：段数和正文字符数必须与 `tools/check_baseline.json` 完全相等
 3. 与 `store/` 里同版本的缓存逐段文本对拍
 
 基线漂移时的正确做法是先判断改动是改好还是改坏，确认之后才更新基线，不许为了让检查变绿去改基线。
@@ -153,3 +153,6 @@ API 一览：`/api/health`、`/api/papers`、`/api/parse`、`/api/library`、`/a
 
 - 仓库里不含论文语料，`papers/` 和 `*.pdf` 都在 `.gitignore` 里。
 - 本项目目前未声明开源许可证。如果要让别人使用或二次分发，建议先补一个（MIT 比较合适）。
+
+
+干净克隆与公开样本验证：见 [PDF reader validation](docs/pdf-reader-validation.md)。开发依赖使用 `python -m pip install -r requirements-dev.txt` 安装。

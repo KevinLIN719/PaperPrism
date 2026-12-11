@@ -4,7 +4,7 @@
     python tools/check.py          退出码 0 = 全过，非 0 = 有东西坏了
 
 第 1 关  代码门禁：ruff（规则定义在根目录 ruff.toml，只收"一定是 bug"的，不管风格）
-第 2 关  解析冒烟：4 篇固定论文重新解析，段数 / 正文字数必须与 tools/check_baseline.json 完全一致
+第 2 关  解析冒烟：基线中的固定论文重新解析，段数 / 正文字数必须与 tools/check_baseline.json 完全一致
 第 3 关  精确对拍：store/ 里存有当前 PARSE_VERSION 缓存的论文，重解析的每一段文字必须与缓存逐段相同
          （这一关最严：能抓到"指标没变但段落被切碎了"这类问题）
 """
@@ -49,9 +49,10 @@ def parse_cached(M, full):
 
 
 def step_smoke(M):
-    print("\n[2/3] 解析冒烟  4 篇固定样本")
     path = os.path.join(HERE, "check_baseline.json")
-    want_all = json.load(io.open(path, encoding="utf-8"))["papers"]
+    with io.open(path, encoding="utf-8") as source:
+        want_all = json.load(source)["papers"]
+    print("\n[2/3] 解析冒烟  %d 篇固定样本" % len(want_all))
     good = True
     for rel, want in want_all.items():
         full = os.path.join(ROOT, rel)

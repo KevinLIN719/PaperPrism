@@ -21,6 +21,28 @@ SPECS = [
 ]
 
 
+def caption_bounds(parsed, page):
+    """Use the cached figure and caption geometry for the architecture example."""
+    caption = next(p for p in parsed['paras'] if p['page'] == page and p['kind'] == 'caption')
+    regions = [r['bbox'] for r in caption.get('figure_rects', caption.get('rects', []))
+               if int(r['page']) == page]
+    if not any(box[3] - box[1] > 40 for box in regions):
+        raise ValueError('The demo figure needs a verified graphical region')
+    width, height = parsed['page_sizes'][str(page)]
+    box = [min(r[0] for r in regions), min(r[1] for r in regions),
+           max(r[2] for r in regions), max(r[3] for r in regions)]
+    return [max(0, box[0]-2)/width, max(0, box[1]-2)/height,
+            min(width, box[2]+2)/width, min(height, box[3]+2)/height]
+
+
+def update_demo_figure_location(data):
+    record = data.get('figure')
+    if (data.get('id') == 'bdfaa68d8984' and record and record['page'] == 3
+            and record['bounds'] == [0.10, 0.08, 0.90, 0.58]):
+        # Preserve the original model input crop and its image-evidence coordinates.
+        record['location_bounds'] = caption_bounds(data['parse'], 3)
+
+
 def build(spec):
     sha, field, title, idx, question, page = spec
     source = json.loads((ROOT / 'store' / (sha + '.json')).read_text(encoding='utf-8'))
@@ -33,6 +55,8 @@ def build(spec):
     save()
     pdf = ROOT / 'demo_papers' / source['file']
     shutil.copy2(pdf, OUT / source['file'])
+    m1_parse.refresh_caption_geometry(str(pdf), parsed)
+    save()
     if page == 37 and not any(p['page'] == page for p in parsed['paras']):
         with m1_parse.pymupdf.open(str(pdf)) as doc:
             text = doc[page-1].get_text()
@@ -52,7 +76,7 @@ def build(spec):
         if existing:
             record = existing[0]
         else:
-            bounds = [0.10, 0.08, 0.90, 0.58] if page == 3 else [0.04, 0.03, 0.96, 0.94]
+            bounds = caption_bounds(parsed, page) if page == 3 else [0.04, 0.03, 0.96, 0.94]
             caption = next((p for p in parsed['paras'] if p['page'] == page and p['kind'] == 'caption'), None)
             related = [p for p in parsed['paras'] if 'figure 2' in p['text'].lower()][:4] if page == 37 else []
             payload = {'page':page, 'bounds':bounds, 'context':{'caption':{'idx':caption['i']} if caption else {},'paragraphs':[{'idx':p['i']} for p in related]}}
@@ -60,6 +84,8 @@ def build(spec):
         data['figure'] = record
         save()
         print(title, 'figure ready', flush=True)
+    update_demo_figure_location(data)
+    save()
     with m1_parse.pymupdf.open(str(pdf)) as doc:
         record = data['figure']
         p = doc[record['page']-1]
