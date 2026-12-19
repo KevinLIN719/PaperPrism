@@ -1,4 +1,4 @@
-"""语义支持核查的保守回退与缓存键测试。"""
+"""Tests for claim_check conservative fallback and cache-key sensitivity."""
 import json
 import sys
 import tempfile

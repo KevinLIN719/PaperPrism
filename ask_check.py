@@ -1,4 +1,4 @@
-"""按当次原文快照逐项核查追问回答，不重新解释或改写历史答案。"""
+"""Itemized verification of Q&A responses against the session source snapshot without rewriting history."""
 import hashlib
 import json
 import time

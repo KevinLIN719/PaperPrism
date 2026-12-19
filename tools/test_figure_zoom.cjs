@@ -3,7 +3,7 @@ const vm = require('vm');
 const assert = require('assert');
 const source = fs.readFileSync('web/reader.html', 'utf8');
 const start = source.indexOf('async function paintPages()');
-const end = source.indexOf('/* ---------- 页码显示框', start);
+const end = source.indexOf('let meterTick = false;', start);
 const box = {style: {left:'30%', top:'8%', width:'40%', height:'45%'}};
 let selected = {closest: () => ({dataset:{page:'3'}}), cloneNode: () => box};
 let children = [];

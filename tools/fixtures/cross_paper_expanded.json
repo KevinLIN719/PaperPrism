@@ -1,0 +1,560 @@
+{
+  "scope": "Catalogue regression snapshots for five added source versions; selected reviewed cells, not held-out recall or full geometry gold.",
+  "papers": [
+    {
+      "path": "papers_audit/c1_cvpr_mae.pdf",
+      "sha256": "81bbc64bc197a64362927010470e46601a0f0311aa4c2014a355dfff0e5b3b6c",
+      "pages": 10,
+      "paras": 95,
+      "captions": [
+        [
+          "figure",
+          "1",
+          1
+        ],
+        [
+          "figure",
+          "2",
+          2
+        ],
+        [
+          "figure",
+          "3",
+          2
+        ],
+        [
+          "figure",
+          "4",
+          3
+        ],
+        [
+          "figure",
+          "5",
+          4
+        ],
+        [
+          "table",
+          "1",
+          5
+        ],
+        [
+          "table",
+          "2",
+          5
+        ],
+        [
+          "figure",
+          "6",
+          6
+        ],
+        [
+          "figure",
+          "7",
+          6
+        ],
+        [
+          "table",
+          "3",
+          7
+        ],
+        [
+          "figure",
+          "9",
+          7
+        ],
+        [
+          "figure",
+          "8",
+          7
+        ],
+        [
+          "table",
+          "4",
+          8
+        ],
+        [
+          "table",
+          "5",
+          8
+        ],
+        [
+          "table",
+          "6",
+          8
+        ],
+        [
+          "table",
+          "7",
+          8
+        ]
+      ],
+      "tables": [
+        {
+          "number": "7",
+          "header": [
+            "",
+            "IN1K\nViT-B",
+            "IN1K\nViT-L",
+            "IN1K\nViT-H",
+            "COCO\nViT-B",
+            "COCO\nViT-L",
+            "ADE20K\nViT-B",
+            "ADE20K\nViT-L"
+          ],
+          "rows": [
+            [
+              "pixel (w/o norm)",
+              "83.3",
+              "85.1",
+              "86.2",
+              "49.5",
+              "52.8",
+              "48.0",
+              "51.8"
+            ],
+            [
+              "pixel (w/ norm)",
+              "83.6",
+              "85.9",
+              "86.9",
+              "50.3",
+              "53.3",
+              "48.1",
+              "53.6"
+            ],
+            [
+              "dVAE token",
+              "83.6",
+              "85.7",
+              "86.9",
+              "50.3",
+              "53.2",
+              "48.1",
+              "53.4"
+            ],
+            [
+              "△",
+              "0.0",
+              "-0.2",
+              "0.0",
+              "0.0",
+              "-0.1",
+              "0.0",
+              "-0.2"
+            ]
+          ]
+        },
+        {
+          "number": "5",
+          "header": [
+            "method",
+            "pre-train data",
+            "ViT-B",
+            "ViT-L"
+          ],
+          "rows": [
+            [
+              "supervised",
+              "IN1K w/ labels",
+              "47.4",
+              "49.9"
+            ],
+            [
+              "MoCo v3",
+              "IN1K",
+              "47.3",
+              "49.1"
+            ],
+            [
+              "BEiT",
+              "IN1K+DALLE",
+              "47.1",
+              "53.3"
+            ],
+            [
+              "MAE",
+              "IN1K",
+              "48.1",
+              "53.6"
+            ]
+          ]
+        },
+        {
+          "number": "3",
+          "header": [
+            "method",
+            "pre-train data",
+            "ViT-B",
+            "ViT-L",
+            "ViT-H",
+            "ViT-H448"
+          ],
+          "rows": [
+            [
+              "scratch, our impl.",
+              "-",
+              "82.3",
+              "82.6",
+              "83.1",
+              "-"
+            ],
+            [
+              "DINO [5]",
+              "IN1K",
+              "82.8",
+              "-",
+              "-",
+              "-"
+            ],
+            [
+              "MoCo v3 [9]",
+              "IN1K",
+              "83.2",
+              "84.1",
+              "-",
+              "-"
+            ],
+            [
+              "BEiT [2]",
+              "IN1K+DALLE",
+              "83.2",
+              "85.2",
+              "-",
+              "-"
+            ],
+            [
+              "MAE",
+              "IN1K",
+              "83.6",
+              "85.9",
+              "86.9",
+              "87.8"
+            ]
+          ]
+        },
+        {
+          "number": "4",
+          "header": [
+            "method",
+            "pre-train data",
+            "APbox\nViT-B",
+            "APbox\nViT-L",
+            "APmask\nViT-B",
+            "APmask\nViT-L"
+          ],
+          "rows": [
+            [
+              "supervised",
+              "IN1K w/ labels",
+              "47.9",
+              "49.3",
+              "42.9",
+              "43.9"
+            ],
+            [
+              "MoCo v3",
+              "IN1K",
+              "47.9",
+              "49.3",
+              "42.7",
+              "44.0"
+            ],
+            [
+              "BEiT",
+              "IN1K+DALLE",
+              "49.8",
+              "53.3",
+              "44.4",
+              "47.1"
+            ],
+            [
+              "MAE",
+              "IN1K",
+              "50.3",
+              "53.3",
+              "44.9",
+              "47.2"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "path": "papers_audit/c1_iccv_maskrcnn.pdf",
+      "sha256": "bce24de6a1084ca80629e940d86a88187537ef18d6fd90df78dffba7b9dc9cc7",
+      "pages": 9,
+      "paras": 82,
+      "captions": [
+        [
+          "figure",
+          "1",
+          1
+        ],
+        [
+          "figure",
+          "2",
+          2
+        ],
+        [
+          "figure",
+          "3",
+          4
+        ],
+        [
+          "figure",
+          "4",
+          5
+        ],
+        [
+          "table",
+          "1",
+          5
+        ],
+        [
+          "figure",
+          "5",
+          6
+        ],
+        [
+          "table",
+          "2",
+          6
+        ],
+        [
+          "table",
+          "3",
+          7
+        ],
+        [
+          "figure",
+          "6",
+          8
+        ],
+        [
+          "table",
+          "5",
+          8
+        ],
+        [
+          "table",
+          "4",
+          8
+        ],
+        [
+          "table",
+          "6",
+          8
+        ]
+      ],
+      "tables": [
+        {
+          "number": "1",
+          "header": [
+            "",
+            "backbone",
+            "AP",
+            "AP50",
+            "AP75",
+            "APS",
+            "APM",
+            "APL"
+          ],
+          "rows": [
+            [
+              "MNC [7]",
+              "ResNet-101-C4",
+              "24.6",
+              "44.3",
+              "24.8",
+              "4.7",
+              "25.9",
+              "43.6"
+            ],
+            [
+              "FCIS [21] +OHEM",
+              "ResNet-101-C5-dilated",
+              "29.2",
+              "49.5",
+              "-",
+              "7.1",
+              "31.3",
+              "50.0"
+            ],
+            [
+              "FCIS+++ [21] +OHEM",
+              "ResNet-101-C5-dilated",
+              "33.6",
+              "54.5",
+              "-",
+              "-",
+              "-",
+              "-"
+            ],
+            [
+              "Mask R-CNN",
+              "ResNet-101-C4",
+              "33.1",
+              "54.9",
+              "34.8",
+              "12.1",
+              "35.6",
+              "51.1"
+            ],
+            [
+              "Mask R-CNN",
+              "ResNet-101-FPN",
+              "35.7",
+              "58.0",
+              "37.8",
+              "15.5",
+              "38.1",
+              "52.4"
+            ],
+            [
+              "Mask R-CNN",
+              "ResNeXt-101-FPN",
+              "37.1",
+              "60.0",
+              "39.4",
+              "16.9",
+              "39.9",
+              "53.5"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "path": "papers_audit/c9_arxiv_dropout.pdf",
+      "sha256": "997046169952532654f9ab620d511ed4e49eb30018893b7de144fdb485030358",
+      "pages": 18,
+      "paras": 59,
+      "captions": [
+        [
+          "figure",
+          "1",
+          3
+        ],
+        [
+          "figure",
+          "2",
+          4
+        ],
+        [
+          "figure",
+          "3",
+          5
+        ],
+        [
+          "figure",
+          "4",
+          5
+        ],
+        [
+          "figure",
+          "5",
+          10
+        ],
+        [
+          "figure",
+          "6",
+          11
+        ],
+        [
+          "figure",
+          "7",
+          13
+        ]
+      ],
+      "tables": []
+    },
+    {
+      "path": "papers_audit/c9_neurips_transformer.pdf",
+      "sha256": "d87d482d5ae7960e2e43d7dd6d21377e60e73e8fce1bf2a01aff7aca8a08c537",
+      "pages": 11,
+      "paras": 86,
+      "captions": [
+        [
+          "figure",
+          "1",
+          3
+        ],
+        [
+          "figure",
+          "2",
+          4
+        ],
+        [
+          "table",
+          "1",
+          6
+        ],
+        [
+          "table",
+          "2",
+          8
+        ],
+        [
+          "table",
+          "3",
+          9
+        ]
+      ],
+      "tables": []
+    },
+    {
+      "path": "demo_papers/attention_1706.03762.pdf",
+      "sha256": "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697",
+      "pages": 15,
+      "paras": 96,
+      "captions": [
+        [
+          "figure",
+          "1",
+          3
+        ],
+        [
+          "figure",
+          "2",
+          4
+        ],
+        [
+          "table",
+          "1",
+          6
+        ],
+        [
+          "table",
+          "2",
+          8
+        ],
+        [
+          "table",
+          "3",
+          9
+        ],
+        [
+          "table",
+          "4",
+          10
+        ],
+        [
+          "figure",
+          "3",
+          13
+        ],
+        [
+          "figure",
+          "4",
+          14
+        ],
+        [
+          "figure",
+          "5",
+          15
+        ]
+      ],
+      "tables": []
+    }
+  ]
+}

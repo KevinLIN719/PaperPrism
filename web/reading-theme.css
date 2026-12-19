@@ -1,0 +1,119 @@
+/* Keep the height of a paragraph badge independent of the adjacent action. */
+#pbody>.row {align-items:center;flex-wrap:wrap}
+#pbody .tag,#panel .badge,#panel .annbox :is(.role,.selfmade),#panel .rep .fb {
+  display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;
+  min-height:22px;line-height:1.25;padding-block:3px;white-space:nowrap
+}
+#layout-dialog [data-zone]>b {align-items:center;min-height:26px}
+#layout-dialog [data-zone] small {display:flex;align-items:center;gap:4px;font-variant-numeric:tabular-nums}
+#layout-dialog [data-zone] input[type=number] {width:48px;padding:3px;text-align:center;appearance:textfield}
+#layout-dialog input[type=number]::-webkit-inner-spin-button {appearance:none}
+#layout-dialog [data-zone] output:empty {display:none}
+#layout-dialog [data-zone] output {font-size:11px}
+.layout-appearance {border-bottom:1px solid var(--line);padding:12px 0}
+.theme-choices,.theme-settings,.theme-settings label:not([hidden]) {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.theme-choices {margin:8px 0;display:grid;grid-template-columns:repeat(7,1fr)}
+#layout-dialog .theme-choices button {font-size:12px;display:flex;gap:5px;align-items:center;justify-content:center;padding:7px 1px}
+.theme-choices button::before {content:"";background:var(--swatch,linear-gradient(120deg,#fafafa 50%,#222 50%));height:16px;width:16px;border-radius:50%;border:1px solid #888}
+#layout-dialog .theme-settings input[type=color] {width:36px;height:26px;padding:1px;cursor:pointer}
+#layout-dialog .theme-settings button {font-size:12px;padding:3px 9px;margin-right:12px}
+.theme-settings input[type=checkbox] {margin:0}
+.layout-appearance small {display:block;font-size:12px;color:var(--muted);margin-top:6px}
+@media(max-width:740px){
+  .theme-choices {grid-template-columns:repeat(4,1fr)}
+  #layout-dialog [data-zone] small {flex-wrap:wrap;justify-content:flex-end}
+  #layout-dialog [data-zone]>b {flex-wrap:wrap}
+}
+@media(max-width:420px){#layout-dialog .theme-choices button {flex-direction:column}}
+/* Display-only PDF treatment. An unmodified canvas remains available for source crops. */
+html[data-reader-tint] body .page {background:var(--paper);isolation:isolate}
+html[data-reader-tint] .page>canvas {mix-blend-mode:multiply}
+html[data-reader-tint][data-reader-dark] .page>canvas {mix-blend-mode:screen;filter:invert(1) hue-rotate(180deg) brightness(.88)}
+html[data-reader-dark] {color-scheme:dark}
+html[data-reader-dark]:not([data-reader-tint]) #pages {--accent:#171717;--muted:#666}
+html[data-reader-dark][data-reader-tint] #pages {--hi:rgba(242,209,100,.19)}
+/* Legacy panels also have inline colors, so scope overrides to themed UI. */
+html[data-reader-theme] {
+  & body {background:var(--bg);color:var(--ink);accent-color:var(--accent)}
+  & #layout-dialog input {accent-color:var(--accent)}
+  & #panel .rnode.norole .rcard {opacity:1}
+  & #panel .rnode.cur .rcard {box-shadow:0 0 0 2px var(--accent)}
+  & #panel .rcard {background:var(--button-soft);border-color:var(--line)}
+  & #panel .rcard :is(.rline1,.rrole,.rmeta) {color:var(--button-ink)}
+  & #panel .rnode::after,& #panel .rnode::before {background:var(--line)}
+  & #panel .rnode .rdot {background:var(--paper);border-color:var(--muted)}
+  & #layout-dialog .layout-presets i i:first-child {background:var(--accent)}
+  & #layout-dialog .layout-presets span>i.sheet {background:var(--line);border-color:var(--muted)}
+  & #layout-dialog button[data-module]::before {background:radial-gradient(var(--muted) 1px,transparent 1.2px) 0 0/4px 5px}
+  & #bar #figure-toggle[aria-pressed=true] {box-shadow:inset 0 0 0 2px var(--accent)}
+  & :is(#bar,#panel,#tabs,#layout-secondary,#layout-secondary-tabs,#askbox,#bookmark-popup,
+    #readalong-card,#reading-resume-prompt,#entry-form footer,.notebook-tools,dialog,
+    #layout-dialog,#layout-dialog [data-zone],#layout-dialog .layout-page>div,
+    #brand-menu-panel,#sumcard,.zh,.setbox) {
+    background:var(--paper)!important;color:var(--ink)!important;border-color:var(--line)!important
+  }
+  & :is(#layout-dialog header,#layout-dialog footer,.layout-options,.overview-goal,.entry-actions,.pane,.panel-drawer){
+    border-color:var(--line)!important
+  }
+  & #layout-dialog .layout-board {background:radial-gradient(var(--line) .8px,transparent 1px) 0 0/10px 10px,var(--bg)}
+  & #layout-dialog .layout-page svg {color:var(--muted)}
+  & #layout-dialog .layout-page i {background:var(--line)}
+  & #layout-dialog .layout-ghost {background:var(--accent);color:var(--on-accent)}
+  & #layout-dialog .drop-target {outline-color:var(--accent)}
+  & #layout-dialog .drop-before::after {background:var(--accent)}
+  & :is(#bar .brand,#layout-dialog .layout-actions,#layout-dialog [data-zone] b,
+    #panel .text,#panel .rep .row,.zitem b,.rsh b,.claim b,.annbox b,#panel .notecard,
+    #panel .claim,.reading-math,#entry-status,#panel a,dialog a) {color:var(--ink)!important}
+  & :is(.layout-message,.layout-narrow,.layout-caption span,#layout-dialog [data-zone] small,
+    #layout-dialog [data-zone]>span,#panel .hint,#panel .meta,#panel em,#panel .legend b,.wait .lbl,
+    .why,.claim span,.zh .src,.zqh,.zqh b,.badrow,.err,.sethint,.setrow>span,.setmeta,.setx,.setstat,
+    .rep .row .k,.rh-lbl,.lg-hint,.rsh .rn,.zitem span,.zempty,.zweak,#bar-meta,#stats,#usage,
+    #panel .n,#panel .annbox span:not(.role),#terms summary) {color:var(--muted)!important}
+  & :is(#panel .claim,.notecard,.qhis,.rep,.rep .rk,.srcbox,.claim-evidence,.source-quote,.zitem,
+    .ann,.annbox,.gdef,.todo,.tag,.annbox .terms i,.selfmade,pre.anchor,.text.code,#note,.rep code,.zqh i,
+    .equation-preview,#entry-preview pre,#notebook-list pre,#layoutwarn,#layoutwarn b,.badge,.chip,.rep .warn){
+    background:var(--button-soft)!important;color:var(--button-ink)!important;border-color:var(--line)!important
+  }
+  & #panel .tag[class*="k-"] {background:color-mix(in srgb,var(--accent) 13%,var(--paper))!important}
+  & :is(input:not([type=range],[type=checkbox],[type=radio],[type=color]),textarea,select){
+    background:var(--paper)!important;color:var(--ink)!important;border-color:var(--muted)!important
+  }
+  & :is(input,textarea)::placeholder {color:var(--muted);opacity:1}
+  & :is(#bar,#panel,#reading-search,#readalong-card,#reading-resume-prompt,dialog,#bookmark-popup)
+    button:not([class*="mk-"],#bookmark-colors button,.page-index-target,#kanshan-handle) {
+    background:var(--button-soft)!important;color:var(--button-ink)!important;border-color:var(--line)!important
+  }
+  & #panel :is(#tabs,#layout-secondary-tabs) button.tab {
+    background:var(--paper)!important;color:var(--muted)!important;border-color:transparent!important
+  }
+  & #panel :is(#tabs,#layout-secondary-tabs) button.tab.on {
+    color:var(--accent)!important;box-shadow:inset 0 -2px var(--accent)
+  }
+  & :is(#bar,#panel,#reading-search,dialog) button:hover:not(:disabled,[class*="mk-"],#kanshan-handle){
+    background:var(--button-hover)!important;color:var(--ink)!important;border-color:var(--accent)!important
+  }
+  & #layout-dialog button[aria-pressed=true] {border-color:var(--accent)!important;box-shadow:inset 0 0 0 1px var(--accent)}
+  & #layout-dialog button[data-module][aria-pressed=true] {box-shadow:inset 3px 0 var(--accent)}
+  & body :is(#bar,#panel,dialog) button:is(#go,#askgo,#figure-explain,#repro-evaluate,#setsave,
+    #entry-new,.primary,.noteadd,[data-act=apply],#rhead .on):not(:disabled){
+    background:var(--accent)!important;color:var(--on-accent)!important;border-color:var(--accent)!important
+  }
+  & body #sidebar-toggle {background:var(--paper);color:var(--ink)}
+  & :focus-visible {outline-color:var(--accent)!important}
+}
+
+/* Only the overview uses the claim's intrinsic width while collapsed. */
+html[data-reader-theme] body #panel #sumcard {--claim-fill:var(--button-soft)}
+#panel #sumcard .claim-item,
+#panel #sumcard .claim-item > .claim {
+  width:fit-content;max-width:100%;overflow-wrap:anywhere
+}
+#panel #sumcard .claim-item:has(> .claim-evidence[open]) {width:100%}
+#panel #sumcard .claim-item > .claim-evidence {
+  contain:inline-size;
+  border-left:3px solid var(--claim-fill)!important;
+  background:color-mix(in srgb,var(--ink) 2%,var(--paper))!important;
+  padding-inline:10px
+}
+#panel #sumcard .claim-item > .claim-evidence > summary {padding-block:5px}
+#panel #sumcard .claim-item > .claim-evidence[open] {padding-bottom:9px}

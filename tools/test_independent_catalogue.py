@@ -16,6 +16,59 @@ from test_table_reader import fixture
 
 
 class IndependentCatalogueTests(unittest.TestCase):
+    def test_table_reference_labels_do_not_hide_nearby_figure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'references.pdf'
+            with m1_parse.pymupdf.open() as doc:
+                page = doc.new_page()
+                page.insert_text((50, 70), 'TABLE II. Configurations.', fontsize=9)
+                for y in (75, 77, 154, 156):
+                    page.draw_line((50, y), (300, y))
+                page.insert_text((200, 91), 'Sizes', fontsize=9)
+                for n in range(3):
+                    page.insert_text((50, 108+15*n), f'Figure {n+1}', fontsize=9)
+                    page.insert_text((200, 108+15*n), '(1, 2)', fontsize=9)
+                page.insert_text((50, 225), 'Figure 4. Independent caption.', fontsize=9)
+                doc.save(path)
+            parsed = {'paras': []}
+            items = catalogue.catalogue(path, parsed)
+            self.assertEqual([item['label'] for item in items], ['Table II', 'Fig 4'])
+            data = table_reader.read_table(path, parsed, item_id=items[0]['id'])
+            self.assertEqual(data['segments'][0]['rows'][-1]['cells'], ['Figure 3', '(1, 2)'])
+
+    def test_reference_table_rejects_unpaired_or_non_numeric_rows(self):
+        from table_reference_rows import parse_lines
+        lines = [(151, 5, 189, 12, 'Header')]
+        for n in range(3):
+            y = 20+n*10
+            lines.extend([(0, y, 70, y+8, f'Figure {n+1}'), (150, y, 190, y+8, '(10, 20)')])
+        box = [0, 0, 200, 60]
+        self.assertIsNotNone(parse_lines(lines, box))
+        self.assertIsNone(parse_lines(lines[:-1], box))
+        self.assertIsNone(parse_lines(lines[:-1]+[(150, 40, 190, 48, '(see text)')], box))
+        self.assertIsNone(parse_lines(lines+[(0, 50, 70, 58, 'Figure 8')], box))
+
+    def test_page_geometry_is_local_and_respects_options(self):
+        from unittest.mock import Mock
+        page = Mock()
+        page.get_drawings.side_effect = [[], ["extended"], ["next"]]
+        first = m1_parse.PageGeometry(page)
+        self.assertEqual(first.get_drawings(), [])
+        self.assertEqual(first.get_drawings(extended=True), ["extended"])
+        page.get_drawings.assert_called_with(extended=True)
+        self.assertEqual(first.get_drawings(), [])
+        self.assertEqual(m1_parse.PageGeometry(page).get_drawings(), ["next"])
+        self.assertEqual(page.get_drawings.call_count, 3)
+
+    def test_page_geometry_does_not_cache_failed_read(self):
+        from unittest.mock import Mock
+        page = Mock()
+        page.get_drawings.side_effect = [RuntimeError("unavailable"), ["recovered"]]
+        geometry = m1_parse.PageGeometry(page)
+        with self.assertRaises(RuntimeError):
+            geometry.get_drawings()
+        self.assertEqual(geometry.get_drawings(), ["recovered"])
+
     def test_unpunctuated_journal_style_requires_caption_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/'journal.pdf'
@@ -102,6 +155,21 @@ class IndependentCatalogueTests(unittest.TestCase):
             self.assertIn(item['caption'], text)
             self.assertEqual(result['sources'], [])
             self.assertIn('Table 1', result['record']['title'])
+
+    def test_indexed_caption_overrides_neighbour_in_legacy_payload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'tables.pdf'
+            parsed = fixture(path)
+            item = catalogue.catalogue(path, parsed)[0]
+            self.assertEqual(item['idx'], 0)
+            response = dict(reading='Read', observations='Observed', claim='Claim', limits='Unknown', sources=[0,1])
+            with patch.object(figure.llm, 'vision_config', return_value={'key':'fake','model':'fake'}), \
+                 patch.object(figure, 'request_explanation', return_value=(response, {}, 1)), \
+                 patch.object(figure.figure_check, 'complete', return_value=(response, {'kept':True}, {})) as check:
+                result = figure.explain(path, parsed, {**item['regions'][0],
+                    'context':{'item_id':item['id'],'caption':{'idx':1}}})
+            self.assertEqual([s['idx'] for s in check.call_args.args[1]], [0])
+            self.assertEqual([s['idx'] for s in result['sources']], [0])
 
     def test_malformed_legacy_rectangles_are_skipped(self):
         with m1_parse.pymupdf.open() as doc:

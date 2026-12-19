@@ -1,4 +1,3 @@
-"""图表解读交付前复核：图像与真实原文共同取证，最多收窄一次。"""
 import json
 import math
 import re
@@ -47,7 +46,7 @@ values需包含本次比较所有对象，名称与claimed_label使用相同称�
 
 
 def check_extrema(text, comparisons):
-    """核对模型逐项读取的数值与极值结论，不能验证像素本身的读取准确率。"""
+    # Cross-check extrema claims against listed values; cannot verify raw pixel reads.
     markers = list(re.finditer(r'最高|最低|最大|最小',text))
     if not markers:
         return True, ''
@@ -176,7 +175,6 @@ def review(fields, sources, data_url, cfg, visual_facts=None):
 
 
 def numeric_observations(facts):
-    """以独立读图的逐项结果提出简短观察候选，仍必须经下一轮图像复核。"""
     sections = []
     for panel in facts.get('panels',[]):
         if not isinstance(panel,dict):
@@ -196,7 +194,7 @@ def numeric_observations(facts):
 
 
 def complete(draft, sources, data_url, cfg):
-    """只交付整项核对通过的表述；保留通过项，不让单项失败吞掉整答。"""
+    # Deliver only fully supported fields; keep passing fields on partial failure.
     original = {k:draft[k] for k in FIELDS}
     approved, checks, usage = {}, {}, {}
     revised = []
@@ -236,7 +234,7 @@ def complete(draft, sources, data_url, cfg):
     }
     status = ('corrected' if revised else 'checked') if len(approved) == len(FIELDS) else ('partial' if approved else ('unavailable' if unavailable else 'insufficient'))
     output = {**draft,**{k:approved.get(k,fallbacks[k]) for k in FIELDS}}
-    # 只保存最终已交付内容的依据；草稿、截图和被删除的错误表述均不落盘。
+    # Persist evidence only for delivered fields; never store drafts, crops, or rejected text.
     items = [{'field':k,'text':approved[k],'evidence':checks[k]['evidence'],
               'reason':checks[k]['reason']} for k in FIELDS if k in approved]
     cited = {e['idx'] for item in items for e in item['evidence'] if e['kind'] == 'text'}

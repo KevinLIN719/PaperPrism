@@ -1,4 +1,3 @@
-/* 暖纸色主题下的统一操作按钮。 */
 :root {
   --button-ink: #954721;
   --button-soft: #f9eee5;
@@ -103,10 +102,10 @@ body #panel .legend button.mk-背景 { background-image: none; }
 body #panel .legend button.role-all,
 body #panel .legend button.role-all:hover:not(:disabled) { background: var(--button-primary); }
 
-/* 主张和阅读候选以纸色卡片承载正文。 */
+body #panel #sumcard { --claim-fill: #f7f2e9; }
 body #panel #sumcard button.claim,
 body #panel #task-guide button.claim {
-  background: #f7f2e9;
+  background: var(--claim-fill, #f7f2e9);
   color: var(--ink);
   border: 1px solid #e9e1d5;
   padding: 7px 9px;
@@ -147,7 +146,6 @@ body #readalong-card button.readalong-choice[aria-pressed="true"] {
   body button { transition: none; }
 }
 
-/* 解析按钮与标题共用主题色。 */
 body #bar #go {
   background: var(--button-primary);
   color: #fffdf8;
@@ -157,7 +155,7 @@ body #bar #go:hover:not(:disabled) {
   color: #fffdf8;
 }
 
-/* 图号浮动入口整块填色，避免纸白外壳包着另一块底色。 */
+/* Fill the floating figure-link container uniformly to avoid nested backgrounds. */
 body .readalong-edge {
   background: var(--button-soft);
   border: 1px solid #d9bca5;

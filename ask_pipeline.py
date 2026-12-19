@@ -1,4 +1,4 @@
-"""追问先生成再核对，最多修正一次；不向用户交付未经处理的草稿。"""
+"""Two-stage Q&A pipeline (draft then verify, max one revision) ensuring no unverified drafts are returned."""
 import re
 import time
 import uuid

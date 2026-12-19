@@ -1,10 +1,10 @@
 /* Keep the original reader, sidebar, notes and bookmark behavior. */
 const demoLockedMessage='浏览器体验版：实时 AI 暂时锁定，预生成结果可在右侧查看。完整版可从 GitHub 克隆到本地运行。';
 const originalRestoreBundle=restoreBundle;
-restoreBundle=async function(b){
-  // The real PDF filename is used by the original reader's PDF URL builder.
-  const path=state.path,d=await paperPrismDemo.load(path);
-  await originalRestoreBundle(b);
+restoreBundle=async function(b,token=state.annoToken){
+  const path=state.path;
+  await originalRestoreBundle(b,token);
+  if(!currentSession(path,token))return;
   $('#stats').textContent='浏览器体验版 · 已加载预生成结果 · 笔记与书签保存在此浏览器';
   updateDemoControls();
 };
@@ -13,6 +13,7 @@ initDemo=async function(){
   updateDemoControls();
 };
 function updateDemoControls(){
+  $('#zh-drawer').hidden=true;
   compareButton.disabled=true;compareButton.title=demoLockedMessage;
   for(const id of ['forget','sum','askgo','figure-explain','repro-evaluate','setbtn','delete-paper','zhre','compare-explain']){
     const node=document.getElementById(id);if(node){node.disabled=true;node.title=demoLockedMessage;}
@@ -34,7 +35,18 @@ const lockObserver=new MutationObserver(()=>updateDemoControlsIfNeeded());
 function updateDemoControlsIfNeeded(){for(const id of ['figure-explain','zhre']){const b=document.getElementById(id);if(b&&!b.disabled){b.disabled=true;b.title=demoLockedMessage}}}
 lockObserver.observe($('#panel'),{childList:true,subtree:true});
 const nativeRun=run;
-run=function(){const path=$('#pick').value;if(!path)return;window.demoReady=(async()=>{window.demoCurrent=await paperPrismDemo.load(path);await nativeRun()})();return window.demoReady;};
+let demoRequest=0;
+run=function(){
+  const path=$('#pick').value, request=++demoRequest;
+  if(!path)return;
+  window.demoReady=(async()=>{
+    const paper=await paperPrismDemo.load(path);
+    if(request!==demoRequest || path!==$('#pick').value)return;
+    window.demoCurrent=paper;
+    await nativeRun();
+  })();
+  return window.demoReady;
+};
 $('#go').onclick=run;
 $('#pick').addEventListener('change',run);
 const demoIntro=document.createElement('div');demoIntro.style.cssText='padding:14px 16px;border-bottom:1px solid var(--line);font-size:13px;line-height:1.7';
@@ -50,9 +62,7 @@ maybeZhihu=()=>{};
 // Browser download replaces the full version's server-generated export.
 exportSave.onclick=()=>{
   const title=window.demoCurrent?.title||'PaperPrism';
-  const doc=buildReadingExport({title,date:new Date().toLocaleString('zh-CN'),paras:state.paras,summary:state.summary,
-    notes:state.notes,bookmarks:readingBookmark.bookmarks,figures:figureRecords,
-    asks:state.asks.map(ask=>({...ask,evidence:askCitationState(ask,state.paras)}))});
+  const doc=selectedExport(title);
   const html=exportFormat.value==='html',blob=new Blob(['\ufeff',html?readingExportHTML(doc):readingExportMarkdown(doc)],{type:html?'text/html;charset=utf-8':'text/markdown;charset=utf-8'});
   const link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download=title+'-阅读笔记.'+(html?'html':'md');link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);exportDialog.close();
 };

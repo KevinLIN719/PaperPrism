@@ -1,4 +1,3 @@
-"""Conservative numbered-model tables with explicit parenthetical source rows."""
 import re
 
 import m1_parse
@@ -163,5 +162,4 @@ def read(page, item, normalize, allow_sparse=False):
 
 
 def read_sparse(page, item, normalize):
-    """Keep absent native text as explicit blanks; never silently merge sparse tables."""
     return read(page,item,normalize,allow_sparse=True)

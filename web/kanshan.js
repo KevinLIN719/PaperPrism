@@ -1,4 +1,4 @@
-/* 拖放复用分层讲解的入口，拖动预览不调用模型。 */
+/* Drag-and-drop entry for layered explanations; hover preview never invokes the model. */
 const kanshanStyle = document.createElement('style');
 kanshanStyle.textContent = `
   #kanshan {position:relative;flex:none;z-index:35;display:flex;align-items:flex-end;gap:3px;padding:6px 16px 10px;background:transparent;border:0}
@@ -9,8 +9,7 @@ kanshanStyle.textContent = `
   body #panel #kanshan-handle {touch-action:none;background:transparent;border:0;padding:0;width:88px;height:88px;cursor:grab;box-shadow:none}
   body #panel #kanshan-handle:hover:not(:disabled) {background:transparent;border:0;box-shadow:none}
   #kanshan-handle img {width:100%;height:100%;object-fit:contain;pointer-events:none;user-select:none}
-  #kanshan .kanshan-speech {position:relative;align-self:center;flex:0 1 240px;min-width:0;max-width:240px;padding:10px 14px;background:#fff;border:1px solid #b38b6d;border-radius:11px}
-  #kanshan .kanshan-speech::before {content:'';position:absolute;left:-6px;top:50%;width:10px;height:10px;background:#fff;border-left:1px solid #b38b6d;border-bottom:1px solid #b38b6d;transform:translateY(-50%) rotate(45deg)}
+  #kanshan .kanshan-speech {align-self:center;flex:0 1 240px;min-width:0;max-width:240px;padding:10px 14px}
   #kanshan small {display:block;color:var(--button-ink);background:transparent;padding:0;font-size:11px;line-height:1.7;white-space:pre-line}
   #kanshan.dragging {pointer-events:none}
   #kanshan.dragging #kanshan-handle {cursor:grabbing}

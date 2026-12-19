@@ -29,7 +29,7 @@ vm.createContext(context);vm.runInContext(fs.readFileSync('web/paper-compare.js'
   menu.children[0].onclick();
   const dialog=body.children[0],inputs=dialog.querySelectorAll('input');
   const go=all(dialog).find(e=>e.textContent==='开始对照');
-  await go.onclick();assert.strictEqual(requests.length,0); // 选项不足时不调用。
+  await go.onclick();assert.strictEqual(requests.length,0); // Do not call backend when fewer than two papers are selected.
   inputs[1].checked=true;
   await go.onclick();
   assert.strictEqual(requests.length,1);

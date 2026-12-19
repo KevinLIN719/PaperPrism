@@ -1,4 +1,4 @@
-"""真实Science三线表与旧书库坐标升级，正文与引用不能漂移。"""
+"""Regression tests for Science three-line table bounds and legacy coordinate upgrades."""
 import copy
 import sys
 import tempfile
@@ -22,7 +22,7 @@ class TableGeometryTests(unittest.TestCase):
 
     def test_science_table_contains_last_row_and_excludes_neighbor(self):
         cap = next(p for p in self.paras if p['text'].startswith('Table 1.'))
-        # 底行位于y=295.6；右侧Fig3从x=392.9开始。
+        # Bottom row is at y=295.6; Fig. 3 on the right starts at x=392.9.
         self.assertTrue(any(r['bbox'][3] >= 298 for r in cap['rects']))
         self.assertTrue(all(r['bbox'][2] <= 381 for r in cap['rects']))
         self.assertEqual(cap['page'],4)

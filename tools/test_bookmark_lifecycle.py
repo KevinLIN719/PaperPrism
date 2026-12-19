@@ -1,4 +1,4 @@
-"""隔离书库验证同内容重导入和关联记录删除。"""
+"""Verify re-importing identical PDFs and deleting linked records in an isolated store."""
 import io
 import json
 import sys

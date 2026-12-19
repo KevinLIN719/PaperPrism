@@ -12,10 +12,10 @@ class Node {
 }
 (async()=>{
  const nodes={'#askhist':new Node(),'#askq':{value:'new question'},'#askgo':new Node()};
- let resolveFetch;const ctx={$:s=>nodes[s],document:{createElement:t=>new Node(t)},state:{path:'paper',annoToken:1,sel:-1,summary:null,asks:[{id:'old',q:'old',a:'old answer',ts:1}]},
+ let resolveFetch;const ctx={$:s=>nodes[s],document:{createElement:t=>new Node(t)},state:{path:'paper',annoToken:1,paras:[{text:'source'}],sel:-1,summary:null,asks:[{id:'old',q:'old',a:'old answer',ts:1}]},
   renderAskAnswer:(root,record)=>root.textContent=record.a,usageAdd(){},saveStore:async()=>({ok:true}),fetch:()=>new Promise(resolve=>resolveFetch=resolve)};
  vm.createContext(ctx);
- for(const name of ['createRecordDeleteButton','renderAsks','askQuestion'])vm.runInContext((name==='askQuestion'?'async ':'')+extract(name),ctx);
+ for(const name of ['currentSession','createRecordDeleteButton','renderAsks','askQuestion'])vm.runInContext(name==='currentSession'?html.match(/function currentSession[^\n]+/)[0]:(name==='askQuestion'?'async ':'')+extract(name),ctx);
  ctx.renderAsks('old');
  const request=ctx.askQuestion();
  let drawers=nodes['#askhist'].querySelectorAll('.qhis');

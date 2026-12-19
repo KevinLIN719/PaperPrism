@@ -1,4 +1,4 @@
-/* 原句旁看图。仅临时渲染 PDF，书库仍只保存已有坐标。 */
+/* Side-by-side figure preview; renders PDF transiently without storing new crops. */
 function readingFigureRefs(text) {
   const pattern = /(?:\b(Figs?(?:ures?)?\.?)\s*|\b(Tables?\.?)\s*|([图表])\s*)(S?\d+)([A-Za-z](?:\s*[/、,，和及&]\s*[A-Za-z])*)?(?![\w])/gi;
   return [...String(text).matchAll(pattern)].map(m => {
@@ -137,6 +137,7 @@ function makeReadingFigureButton(ref, i) {
 }
 function renderReadAlongLinks(i) {
   closeReadAlong();
+  if (typeof readingByRegion === 'function' && readingByRegion()) return;
   const para = state.paras[i];
   const text = document.querySelector('#pbody .srcbox .text');
   if (!para || !text || para.kind === 'code') return;
@@ -210,7 +211,7 @@ function openReadAlong(ref, i, trigger) {
     for (const [part,records] of [...group.branches].sort(([a],[b])=>a.localeCompare(b,'en'))) {
       const node=button(part,columns[1],()=>{
         showRecords(part,records);
-        // 点击子图直接回到该子图的首条保存选区；其余记录由第三列选择。
+        // Clicking a subfigure jumps to its first saved region; other records are chosen in column 3.
         locate(records[0]);
       });
       node.disabled=records.every(record=>record.unavailable);

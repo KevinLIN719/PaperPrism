@@ -1,4 +1,4 @@
-"""按需分层讲解，原文支持性复核内置，缓存只保存最终结果。"""
+"""On-demand layered paragraph explanation with built-in source support verification and final-result caching."""
 import hashlib
 import json
 import re

@@ -1,10 +1,7 @@
-"""Offline real-PDF smoke census plus reviewed NBER regression.
-
-python tools/evaluate_pdf_catalogue.py --output test-results/pdf-catalogue/report.json
-No store writes, model calls or OCR. Auto-discovered captions are not accuracy gold.
-"""
+"""Run offline real-PDF caption/table smoke census and reviewed NBER regression with no store writes, model calls, or OCR."""
 import argparse
 import hashlib
+from itertools import combinations
 import json
 import sys
 import time
@@ -13,6 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import figure_catalogue
+from figure_conflicts import Rect, conflict
 import m1_parse
 import table_reader
 
@@ -84,6 +82,21 @@ def nber_regression(path, items):
     return {'reviewed_checks':gold, 'passed':all(gold.values()), 'tables':tables}
 
 
+def overlapping_items(items):
+    """Flag each pair once per physical page, considering every candidate region."""
+    pages = {}
+    for item in items:
+        for region in item['regions']:
+            groups = pages.setdefault(region['page'], {})
+            groups.setdefault(item['id'], []).append(Rect(region['bounds']))
+    return [
+        {'page': page, 'ids': [first, second]}
+        for page, groups in pages.items()
+        for (first, a), (second, b) in combinations(groups.items(), 2)
+        if any(conflict(x, y) for x in a for y in b)
+    ]
+
+
 def evaluate(paths):
     seen, papers = set(), []
     for path in paths:
@@ -105,7 +118,7 @@ def evaluate(paths):
                          invalid_bounds=sum(not(0<=r['bounds'][0]<r['bounds'][2]<=1 and
                                                 0<=r['bounds'][1]<r['bounds'][3]<=1)
                                             for i in items for r in i['regions']),
-                         items=items)
+                         overlapping_items=overlapping_items(items), items=items)
             if path.name == 'c4_nber_w31161.pdf':
                 entry['gold_status'] = 'reviewed_caption_labels_pages_and_table1_cells'
                 entry['regression'] = nber_regression(path, items)
@@ -117,12 +130,13 @@ def evaluate(paths):
     return {'index_version':figure_catalogue.INDEX_VERSION,
             'implementation_sha256':hashlib.sha256((ROOT/'figure_catalogue.py').read_bytes()).hexdigest(),
             'table_implementation_sha256':{name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest()
-                                           for name in ('table_reader.py','table_text_layout.py','table_regression_layout.py')},
+                                           for name in sorted(p.name for p in ROOT.glob('table_*.py'))},
             'scope':'Native-only discovery smoke census. Counts/located are not recall/geometry accuracy. No held-out gold accuracy claim.',
             'summary':{'papers':len(papers),'pages':sum(p.get('pages',0) for p in papers),
                        'captions':sum(p.get('captions',0) for p in papers),
                        'located':sum(p.get('located',0) for p in papers),
                        'caption_only':sum(p.get('caption_only',0) for p in papers),
+                       'overlapping_pairs':sum(len(p.get('overlapping_items',[])) for p in papers),
                        'errors':sum('error' in p for p in papers),
                        'invalid_bounds':sum(p.get('invalid_bounds',0) for p in papers)},
             'papers':papers}

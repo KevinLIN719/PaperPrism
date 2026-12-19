@@ -1,0 +1,56 @@
+#entry-dialog{width:min(620px,94vw);max-height:90vh;box-sizing:border-box;padding:20px;border:1px solid #aaa;background:white;color:#181818;font:14px/1.65 system-ui,sans-serif;overflow:auto}
+#entry-dialog::backdrop{background:#13161960}
+#entry-form header,#entry-form footer,.entry-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.entry-actions{padding:14px 16px 0}
+#entry-form header{font-size:17px;justify-content:space-between}
+#entry-form footer{position:sticky;bottom:-20px;background:white;border-top:1px solid #ccc;padding:12px 0;justify-content:flex-end}
+#entry-status{margin-right:auto;font-size:12px;color:#505050}
+#entry-form label:not([hidden]){display:block;margin:10px 0}
+#entry-form :is(input,textarea,select){display:block;margin-top:3px;width:100%;font:inherit;border:1px solid #aaa;padding:7px;box-sizing:border-box;resize:vertical}
+#entry-tex{font-family:monospace}
+#entry-form summary{cursor:pointer;font-weight:600}
+#entry-preview{margin:10px 0;border-left:3px solid #ddd;padding:6px 12px;overflow-wrap:anywhere}
+#entry-preview pre,#notebook-list pre{overflow:auto;background:#f4f4f4;padding:10px}
+#entry-form button{cursor:pointer;padding:7px 12px;background:#fff;border:1px solid #777;color:#222}
+#entry-form button.primary,body #panel #entry-new{background:#181818;color:white;border-color:#181818}
+#entry-form button:disabled{opacity:.55}
+#notebook-list .entry-title{font-weight:600;font-size:15px}
+#notebook-list article{min-width:0}
+.equation-preview{margin:14px 0;padding:16px 12px;background:#f7f8fa;border:1px solid #dfe2e6;font-size:1.25em;text-align:center;overflow-x:auto}
+.katex-display{overflow:auto hidden;padding:4px 0}
+#panel .katex{font-size:1.1em}
+#notebook-list .entry-delete{float:right}
+#notebook-list article{display:flow-root}
+.inline-undo{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 0;margin:6px 0;color:var(--muted)}
+body #panel .inline-undo button,body #notebook-list .inline-undo button,body dialog button.formula-save{background:transparent;color:var(--ink);border:1px solid var(--muted);border-radius:3px;padding:4px 10px;margin:0 6px;cursor:pointer}
+body #panel .inline-undo button:hover:not(:disabled),body dialog button.formula-save:hover:not(:disabled){border-color:var(--accent);background:var(--button-soft)}
+#figurepane .body>details>summary{color:var(--ink);border-bottom:1px solid var(--line);font-weight:650;padding:8px 0;cursor:pointer}
+#figurepane details details>summary{cursor:pointer;padding:5px 0}
+.export-drafts{border-top:1px solid var(--line);padding-top:10px;max-height:30vh;overflow:auto}
+.export-drafts summary{cursor:pointer;font-weight:600}
+.export-drafts button{display:block;text-align:left;width:100%;margin-top:6px;overflow-wrap:anywhere}
+.table-reader-scroll{overflow:auto;max-height:60vh;margin:12px 0}
+.table-original{margin:12px 0;border:1px solid var(--line);padding:10px}
+.table-original summary{cursor:pointer;font-weight:600}
+.table-original button{margin:8px 8px 6px 0}
+.table-original span{font-size:12px;color:var(--muted)}
+.table-original>div{overflow:auto;max-height:62vh}
+.table-original canvas{display:block;width:100%;height:auto}
+.table-original .table-crop{position:relative}
+.table-original .enlarged .table-crop{width:160%;max-width:none}
+.table-guides:not([hidden]){display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.table-guides select{max-width:100%;padding:5px;background:var(--bg);color:var(--ink);border:1px solid var(--line)}
+.table-guides button{margin:4px 0}
+.table-guide{position:absolute;inset-inline:0;height:10px;transform:translateY(-50%);pointer-events:none;
+  border-left:3px solid var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.table-reader-scroll th{position:sticky;top:0;z-index:2}
+.table-reader-scroll :is(td,th):last-child{position:sticky;right:0;background:var(--paper);box-shadow:-1px 0 var(--line)}
+.table-reader-scroll td:last-child button+button{margin-left:4px}
+.table-reader-scroll tr:hover td{background:var(--button-soft)}
+@media(min-width:680px){
+  .table-reader-scroll :is(td,th):first-child{position:sticky;left:0;background:var(--paper);box-shadow:1px 0 var(--line)}
+}
+@media(max-width:520px){
+  .table-reader-scroll td:last-child button{display:block;width:100%}
+  .table-reader-scroll td:last-child button+button{margin:4px 0 0}
+}

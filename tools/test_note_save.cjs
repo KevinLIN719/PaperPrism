@@ -4,7 +4,8 @@ const assert = require('assert');
 
 const reader = fs.readFileSync('web/reader.html', 'utf8').replace(/\r\n/g, '\n');
 const start = reader.indexOf('  const addBtn = panel.querySelector("#noteadd");');
-const end = reader.indexOf('\n}\n\n/* 我自己的批注', start);
+const notesStart = reader.indexOf('function renderNotes(', start);
+const end = reader.lastIndexOf('\n}\n', notesStart);
 assert(start >= 0 && end > start);
 
 function button() {
@@ -22,7 +23,8 @@ function setup(notes = []) {
   const calls = [];
   let resolve, redraws = 0;
   const context = {
-    panel, state: {path: 'papers/first.pdf', notes, sel: 3},
+    panel, state: {path: 'papers/first.pdf', notes, sel: 3, annoToken: 1},
+    editor: {box, key: 'first:3', token: 1, path: 'papers/first.pdf'},
     crypto: {randomUUID: () => 'new-note'}, Date,
     select: () => { redraws++; },
     saveStore: (patch, path) => {
@@ -31,6 +33,8 @@ function setup(notes = []) {
     },
   };
   vm.createContext(context);
+  vm.runInContext(reader.slice(reader.indexOf('const noteDrafts ='),reader.indexOf('async function run()')),context);
+  vm.runInContext('noteEditor = editor; rememberNoteDraft();',context);
   vm.runInContext('(function(i) {\n' + reader.slice(start, end) + '\n})(3)', context);
   return {context, add, remove, box, calls, finish: result => resolve(result), redraws: () => redraws};
 }

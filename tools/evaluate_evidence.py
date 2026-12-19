@@ -1,4 +1,4 @@
-"""真实论文金标：默认验证输入，--live运行模型并报告四分类与支持判定precision/recall。"""
+"""Validate curated evidence gold samples and optionally run live model classification."""
 import argparse
 import base64
 import datetime
@@ -94,7 +94,7 @@ def main():
         return row
 
     rows = []
-    # 仅并发独立模型请求，不写应用书库；每完成一例保存已有结果。
+    # Run independent model calls concurrently without writing to the app store; save progress after each case.
     with ThreadPoolExecutor(max_workers=3) as pool:
         for row in pool.map(run,prepared):
             rows.append(row)

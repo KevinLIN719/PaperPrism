@@ -1,4 +1,4 @@
-"""摘要主张的按段落支持性核查，不把模型复核当作事实认证。"""
+"""Per-paragraph support verification for summary claims; model review is not factual certification."""
 import hashlib
 import json
 import time
@@ -26,7 +26,7 @@ def cache_key(claim, source, cfg):
 def review(claim, source, cfg=None):
     cfg = cfg or llm.config()
     t0 = time.time()
-    # 核查全文段落，避免先截短再误判“缺失”。
+    # Check the full paragraph to avoid false "missing" results from pre-truncation.
     messages = [{'role':'system','content':SYSTEM}, {'role':'user','content':json.dumps(
         {'claim':claim['claim'],'source_paragraph':source},ensure_ascii=False)}]
     total = {}

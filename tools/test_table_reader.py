@@ -27,6 +27,36 @@ def fixture(path, second_header='Force (N)', continued=True):
 
 
 class TableReaderTests(unittest.TestCase):
+    def test_reader_skips_panel_scans_and_keeps_continuations(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'continued.pdf'
+            parsed=fixture(path)
+            catalogue=table_reader.figure_catalogue
+            with patch.object(catalogue,'panel_labels',return_value=[{'label':'A'}]) as scan:
+                items=catalogue.catalogue(path,parsed)
+                self.assertEqual(items[0]['panels'],[{'label':'A'}])
+                scan.reset_mock()
+                data=table_reader.read_table(path,parsed,item_id=items[0]['id'])
+                scan.assert_not_called()
+                self.assertEqual([s['page'] for s in data['segments']],[1,2])
+                self.assertEqual(len(data['rows']),4)
+
+    def test_unmapped_sign_blocks_false_positive_and_continuation(self):
+        from unittest.mock import Mock
+        for word, blocked in [('�6.438',True), ('(�9.42)',True), ('�70',True),
+                              ('−6.438',False),('6.438',False),('Trial23�',False)]:
+            with self.subTest(word=word):
+                page=Mock(rect=m1_parse.pymupdf.Rect(0,0,100,200))
+                page.get_text.return_value=[(10,20,30,40,word)]
+                segment={'bounds':[.1,.1,.9,.9],'header':['Result'],'rows':[{'cells':['6.438']}],'warning':''}
+                table_reader.guard_numeric_symbols(page,segment,[])
+                self.assertEqual(page.get_text.call_args.kwargs['flags'],0)
+                self.assertEqual(bool(segment['rows']),not blocked)
+                if blocked:
+                    self.assertEqual(table_reader.assemble([segment])['mode'],'separate')
+                    self.assertIn('符号',segment['warning'])
+
     def test_continuation_merges_headers_but_keeps_duplicate_data(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'tables.pdf';parsed=fixture(path)

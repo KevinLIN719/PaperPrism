@@ -1,4 +1,3 @@
-/* 每页最多三个彩色书签，悬浮编辑问题。 */
 let readingBookmark = {bookmarks:[]};
 let readingBookmarkPath = '';
 let readingBookmarkFigure = null;
@@ -52,8 +51,17 @@ function currentBookmarkPage() {
 function updateBookmarkPage() {
   if (!readingBookmarkPath || readingBookmarkPath!==state.path) { bookmarkRail.hidden=true;return; }
   const page=currentBookmarkPage();
+  positionBookmarkRail(page);
   if (page===bookmarkPage) return;
   bookmarkPage=page;bookmarkPopup.hidden=true;renderBookmarkRail();
+}
+// A layout change can move the paper without changing its page number.
+function positionBookmarkRail(page){
+  const viewport=$('#scroll').getBoundingClientRect();
+  const sheet=pagesEl.querySelector('.page[data-page="'+page+'"]');
+  const left=Math.max(viewport.left,sheet?.getBoundingClientRect().left??viewport.left);
+  bookmarkRail.style.left=left+'px';
+  bookmarkPopup.style.left=Math.max(viewport.left,Math.min(left+48,viewport.right-312))+'px';
 }
 function renderBookmarkRail() {
   bookmarkSavedIcons.replaceChildren();bookmarkRail.hidden=!bookmarkPage;
@@ -68,7 +76,6 @@ function addBookmarkIcon(record) {
   const button=document.createElement('button');
   button.setAttribute('aria-label',record ? `第${bookmarkPage}页书签：${record.question || '未填写问题'}` : `在第${bookmarkPage}页添加书签`);
   button.title=record ? `第${bookmarkPage}页 · ${record.question || '编辑书签'}` : `第${bookmarkPage}页 · 添加书签（最多三个）`;
-  // 横向书签的凹口朝向纸页，轮廓呈侧 M 形。
   button.innerHTML='<svg viewBox="0 0 34 38" aria-hidden="true"><path d="M-2 3 Q-2 1 1 1 H30 Q33 1 31 4 L20 19 L31 34 Q33 37 30 37 H1 Q-2 37-2 35 Z" stroke="#a77a56" stroke-width="1.4"/></svg>';
   button.querySelector('path').setAttribute('fill',bookmarkColors.includes(record?.color) ? record.color : '#ffffff');
   if (!record) {
@@ -93,10 +100,7 @@ async function revealReadingBookmark(mark) {
   const idx=state.paras.findIndex(para=>para.selectable!==false && mark.text && para.text===mark.text &&
     (Number(para.page)===mark.page || (para.rects || []).some(rect=>Number(rect.page)===mark.page)));
   if (idx>=0) { await revealPara(idx); return; }
-  const scroll=$('#scroll'),page=pagesEl.querySelector(`.page[data-page="${mark.page}"]`);
-  if (!page) return;
-  scroll.scrollTop+=page.getBoundingClientRect().top-scroll.getBoundingClientRect().top+
-    page.clientHeight*Math.max(0,Math.min(1,mark.offset || 0));
+  if (pagesEl.querySelector(`.page[data-page="${mark.page}"]`)) gotoPage(mark.page,mark.offset);
 }
 function openBookmarkEditor(record,trigger) {
   const path=readingBookmarkPath,page=record?.page || bookmarkPage;
@@ -144,6 +148,7 @@ function openBookmarkEditor(record,trigger) {
       if (path!==readingBookmarkPath) return;
       if (!result) {status.textContent='保存未完成，请重试';return;}
       readingBookmark={bookmarks:next};bookmarkPopup.hidden=true;renderBookmarkRail();
+      if (typeof syncReadingOverview==='function') syncReadingOverview();
     } finally {pending=false;save.disabled=false;}
   }
   save.onclick=()=>{
@@ -191,4 +196,7 @@ function scheduleBookmarkPageUpdate() {
 }
 $('#scroll').addEventListener('scroll',scheduleBookmarkPageUpdate,{passive:true});
 window.addEventListener('resize',scheduleBookmarkPageUpdate);
+const bookmarkResize=new ResizeObserver(scheduleBookmarkPageUpdate);
+bookmarkResize.observe($('#scroll'));
+bookmarkResize.observe(pagesEl);
 document.addEventListener('keydown',event=>{if(event.key==='Escape') bookmarkPopup.hidden=true;});

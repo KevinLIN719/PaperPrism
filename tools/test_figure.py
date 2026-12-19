@@ -1,4 +1,4 @@
-"""图表解读输入与真实 PDF 裁图流程回归，不调用外部模型。"""
+"""Regression tests for figure explanation inputs and PDF cropping without live model calls."""
 import json
 import io
 import sys
@@ -26,7 +26,7 @@ class FigureTests(unittest.TestCase):
                 self.assertFalse(chat.call_args.kwargs['thinking'])
                 self.assertTrue(chat.call_args.kwargs['json_mode'])
                 self.assertEqual(chat.call_args.kwargs['max_tokens'], 8192)
-        # 即使截断响应恰好可解析，也不能作为完整结果接受。
+        # Reject truncated responses even if they happen to parse as JSON.
         with patch.object(figure.llm, 'chat', side_effect=[
                 (valid, {'finish_reason': 'length'}), (valid, {'finish_reason': 'stop'})]) as chat:
             figure.request_explanation([], cfg)

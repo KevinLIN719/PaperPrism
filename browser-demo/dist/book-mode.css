@@ -1,0 +1,126 @@
+.book-mode #sumpane > :not(.book-reader, #resume-reading),
+.book-mode #routepane > :not(.book-reader),
+.book-mode #nrt,
+.book-reader[hidden],
+#book-mode-select[hidden] {
+  display: none !important;
+}
+
+#book-mode-select {
+  flex: none;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+}
+
+.book-reader {
+  display: grid;
+  gap: 12px;
+  padding: 16px 16px 22px;
+  min-width: 0;
+  color: var(--ink);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+#panel .book-reader h3,
+.book-reader :is(h4, h5, blockquote, figure, p, ul) {
+  margin: 0;
+}
+
+#panel .book-reader h3 {
+  padding: 0;
+  font-size: 15px;
+  color: var(--ink);
+}
+
+.book-reader h4 { font-size: 16px; }
+.book-reader h5 { font-size: inherit; }
+.book-reader > button { justify-self: start; }
+.book-position, .book-page-label, .book-save-status { color: var(--muted); font-size: 12px; }
+
+.book-card {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  padding: 13px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.book-excerpt {
+  width: 100%;
+  padding: 9px 10px;
+  background: var(--button-soft, var(--bg));
+  color: var(--button-ink, var(--ink));
+  border-inline-start: 2px solid var(--accent);
+}
+
+.book-excerpt figcaption, .book-toc-row, .book-page-form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.book-excerpt figcaption { margin-bottom: 5px; font-size: 12px; }
+.book-excerpt figcaption button { margin-inline-start: auto; }
+.book-study p { margin-block: 6px; }
+.book-reader details > summary { cursor: pointer; color: var(--muted); }
+
+.book-toc, .book-toc-nested, .book-topics {
+  list-style: none;
+  padding: 0;
+}
+
+.book-topics { width: 100%; }
+.book-topics li + li { border-top: 1px solid var(--line); }
+.book-toc > li { border-top: 1px solid var(--line); padding: 8px 0; }
+.book-toc-nested > li { border-bottom: 1px solid var(--line); }
+.book-toc-row > .book-entry { flex: 1 1 145px; }
+.book-page-label, .book-complete { flex: none; }
+.book-complete { display: flex; gap: 4px; align-items: center; font-size: 12px; white-space: nowrap; }
+.book-complete input { margin: 0; }
+.book-toc details { font-size: 13px; margin-block-start: 4px; }
+.book-toc details > ul { border-inline-start: 1px solid var(--line); padding-inline-start: 10px; margin-inline-start: 4px; }
+.book-reference { padding: 6px 0; }
+.book-reference summary { font-size: 13px; }
+.book-route-progress {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  padding: 10px;
+  background: var(--button-soft, var(--bg));
+  color: var(--button-ink, var(--ink));
+  border-inline-start: 2px solid var(--accent);
+}
+.book-route-progress button[hidden] { display: none; }
+
+#panel .book-reader button.book-jump { min-width: 0; white-space: normal; text-align: start; }
+#panel :is(#sumpane, #routepane) button.book-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  border: 0 !important;
+  border-radius: 5px;
+  background: transparent !important;
+  color: var(--muted) !important;
+  text-align: start;
+  white-space: normal;
+}
+#panel :is(#sumpane, #routepane) button.book-entry:hover,
+#panel :is(#sumpane, #routepane) button.book-entry:is([aria-current], [data-current-chapter]) {
+  background: var(--button-soft, var(--bg)) !important;
+  color: var(--ink) !important;
+}
+#panel .book-entry[aria-current] { box-shadow: inset 2px 0 var(--accent); }
+#panel .book-entry[data-current-chapter] { font-weight: 700; }
+.book-reader button:focus-visible, .book-reader summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.book-page-form input { width: 5.5ch; margin-inline-start: 6px; padding: 3px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 5px; }

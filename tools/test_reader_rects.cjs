@@ -1,6 +1,6 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const html=fs.readFileSync('web/reader.html','utf8');
-const code=html.slice(html.indexOf('function removeContainedRects('),html.indexOf('/* S3 版式诚实',html.indexOf('function removeContainedRects(')));
+const code=html.slice(html.indexOf('function removeContainedRects('),html.indexOf('function layoutState(',html.indexOf('function removeContainedRects(')));
 const ctx={};vm.createContext(ctx);vm.runInContext(code,ctx);
 const r=(page,bbox)=>({page,bbox});
 const outer=r(4,[36,145.7,293.2,566.5]);

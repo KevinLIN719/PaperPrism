@@ -1,4 +1,4 @@
-/* 选择段落不自动付费，展开讲解才请求；后台已内置原文复核。 */
+/* Selecting a paragraph is free; explanation is requested only on expand. */
 const paragraphExplanationRequests = new Map();
 function requestParagraphExplanation(path, idx, token) {
   const key = JSON.stringify([path,idx,token]);
@@ -52,6 +52,7 @@ function renderLayeredExplanation(idx) {
           expressions.append(quote, meaning);
         }
       }
+      if (typeof addClipButton === 'function') addClipButton(content,'分层讲解',[result.plain,result.background].filter(Boolean).join('\n\n'),state.paras[idx]);
       loaded = true;
       if (typeof setKanshanExplanationStatus === 'function') setKanshanExplanationStatus('ready');
     } catch (error) {

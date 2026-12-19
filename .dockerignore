@@ -1,4 +1,4 @@
-# 镜像里只需要代码 + web + demo_papers，其它一律不进（体积、隐私、密钥）
+# Keep Docker build context minimal and exclude local data and caches.
 .git
 .env
 .env.*
@@ -10,8 +10,15 @@ papers_test/
 store/
 out/
 .tmp/
+tmp/
+test-results/
+test-sandbox/
+browser-demo/
+tools/
+.github/
+.box-agent*/
+KanShan/
 _relay/
-zhihu/
 docs/
 __pycache__/
 *.pyc

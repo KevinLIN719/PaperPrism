@@ -1,13 +1,4 @@
-# -*- coding: utf-8 -*-
-"""PaperPrism 一条命令验收：改完代码跑这个。
-
-    python tools/check.py          退出码 0 = 全过，非 0 = 有东西坏了
-
-第 1 关  代码门禁：ruff（规则定义在根目录 ruff.toml，只收"一定是 bug"的，不管风格）
-第 2 关  解析冒烟：基线中的固定论文重新解析，段数 / 正文字数必须与 tools/check_baseline.json 完全一致
-第 3 关  精确对拍：store/ 里存有当前 PARSE_VERSION 缓存的论文，重解析的每一段文字必须与缓存逐段相同
-         （这一关最严：能抓到"指标没变但段落被切碎了"这类问题）
-"""
+"""Run ruff lint check, baseline parse smoke test, and store cache regression check."""
 
 import glob
 import io
@@ -39,7 +30,7 @@ def body_chars(paras):
     return sum(len(p.get("text") or "") for p in paras if p.get("kind") == "body")
 
 
-_CACHE = {}                     # 同一篇 PDF 只解析一次（第 2、3 关会用到同一批文件）
+_CACHE = {}
 
 
 def parse_cached(M, full):
@@ -63,7 +54,7 @@ def step_smoke(M):
             continue
         try:
             paras = parse_cached(M, full)
-        except Exception as e:                      # 一篇炸了不许影响其它篇
+        except Exception as e:
             print("  [FAIL] %-34s 解析抛异常: %s: %s" % (name, type(e).__name__, e))
             good = False
             continue
@@ -130,7 +121,7 @@ def main():
     t0 = time.time()
     print("PaperPrism 验收   root=%s" % ROOT)
 
-    if not step_ruff():                 # 门禁都没过就不必跑解析
+    if not step_ruff():
         print("\n[FAIL] 有东西坏了  （用时 %.1fs）" % (time.time() - t0))
         sys.exit(1)
 

@@ -1,4 +1,4 @@
-"""按学科复现评估与缓存隔离回归。"""
+"""Regression tests for discipline-scoped reproducibility evaluation and cache isolation."""
 import json
 import sys
 import tempfile

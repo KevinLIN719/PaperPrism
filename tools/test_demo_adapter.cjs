@@ -1,7 +1,7 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const records=new Map(),network=[];
 const sample={id:'sample',file:'public.pdf',parse:{paras:[]},annots:{},ask:{record:{}},figure:{}};
-const context={URL,Response,location:{href:'https://local.invalid/PaperPrism/'},
+const context={URL,Response,TextEncoder,location:{href:'https://local.invalid/PaperPrism/'},
   localStorage:{getItem:k=>records.get(k)||null,setItem:(k,v)=>records.set(k,v)},
   window:{fetch:async url=>{network.push(url);return new Response(JSON.stringify(url==='./catalog.json'?[{id:'sample',field:'Sample',title:'Public'}]:sample));}}};
 vm.createContext(context);vm.runInContext(fs.readFileSync('browser-demo/dist/demo-adapter.js','utf8'),context);

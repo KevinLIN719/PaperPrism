@@ -1,4 +1,4 @@
-/* 原文摘录匹配与来源段落回退；不把字面匹配当作语义支持验证。 */
+/* Quote matching and source fallback; literal match does not verify semantic support. */
 function claimSource(claim, paras) {
   const p = paras[claim.idx];
   if (!p) return {matched:false, text:'', page:null};

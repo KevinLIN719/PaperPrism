@@ -1,4 +1,4 @@
-/* 同篇真实书库的三个阅读任务必须给出不同入口，且每条入口有有效页码与热区。 */
+// Verify that the three reading goals yield distinct anchors with valid pages and bounds.
 const fs=require('fs'),vm=require('vm'),assert=require('assert'),path=require('path');
 const ctx={state:{},$:()=>({}),saveStore(){}};
 vm.createContext(ctx);vm.runInContext(fs.readFileSync('web/reading-goal.js','utf8'),ctx);

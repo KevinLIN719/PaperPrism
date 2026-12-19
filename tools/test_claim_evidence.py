@@ -1,4 +1,4 @@
-"""原文摘录只允许来自所引段落，不做语义支持性保证。"""
+"""Tests for exact source-quote matching without semantic support guarantees."""
 import sys
 import unittest
 from pathlib import Path

@@ -1,28 +1,10 @@
-# -*- coding: utf-8 -*-
-"""本地书库：把「解析 + 摘要 + 逐段批注 + 复现体检 + 用户批注 + 追问记录」落盘。
-
-为什么按文件内容哈希做索引，而不是按路径：
-- 同一篇论文可能被拷来拷去、改了名字、从 papers/ 拖进 papers/imported/；
-- 按内容哈希的话，换个名字打开还是命中同一份缓存，用户不会莫名其妙重跑一遍。
-
-一个文件 = 一篇论文，`store/<sha12>.json`：
-
-    {
-      "sha": ..., "file": 原始文件名, "path": 最近一次打开时的路径, "size": 字节数,
-      "updated": 时间戳,
-      "parse":   {count, pages, page_sizes, paras},      # 解析结果，命中就不用再解析
-      "summary": {...}, "summary_meta": {...},           # 跳 1
-      "annots":  {段序号: 批注},                          # 跳 2
-      "repro":   {card, meta},                           # 复现体检
-      "zhihu":   {status, queries, total, ts},            # 知乎讨论（站内搜索 API 的结果缓存）
-      "notes":   [{id, idx, text, ts}],                  # 用户自己写的批注
-      "asks":    [{id, q, a, used, ts}]                  # 追问记录
-    }
-"""
+"""Content-hashed local paper library persisting parse, summary, annotations, repro, notes, and asks."""
 import hashlib
 import json
 import os
 import time
+import note_anchors
+import notebook_records
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 STORE_DIR = os.path.join(ROOT, "store")
@@ -39,7 +21,7 @@ def _ensure_dir():
 
 
 def sha_of(path, chunk=1 << 20):
-    """整份文件的内容哈希（分块读，100MB 的 PDF 也不会一次读进内存）。"""
+    """Compute chunked SHA-256 content hash of a file."""
     h = hashlib.sha256()
     with open(path, "rb") as f:
         while True:
@@ -84,7 +66,7 @@ def save(sha, data):
 
 
 def delete(sha, block_updates=False):
-    """删掉一篇论文的本地记录（「重新生成」用：改了解析器/提示词之后要重跑）。"""
+    """Delete paper store record; optionally block background updates from recreating it."""
     p = store_path(sha)
     if block_updates:
         _REMOVED_RECORDS.add(sha)
@@ -95,7 +77,7 @@ def delete(sha, block_updates=False):
 
 
 def merge(sha, patch, path=None):
-    """增量写入：解析 / 摘要 / 批注 / 体检 / 笔记 / 追问分批到达，每次都并进同一个文件。"""
+    """Incrementally merge partial paper results and user records into the store file."""
     bookmark = patch.get('reading_bookmark')
     if isinstance(bookmark, dict) and 'bookmarks' in bookmark:
         marks = bookmark['bookmarks']
@@ -109,7 +91,9 @@ def merge(sha, patch, path=None):
             counts[page] = counts.get(page, 0) + 1
             if counts[page] > 3:
                 raise ValueError('每页最多添加三个书签')
-    data = load(sha) or {"sha": sha, "notes": [], "asks": [], "annots": {}}
+    data = load(sha) or {"sha": sha, "notes": [], "entries": [], "asks": [], "annots": {}}
+    if isinstance(patch.get('parse'), dict):
+        data['notes'] = note_anchors.migrate(data.get('notes', []), data.get('parse'), patch['parse'])
     for k in ("parse", "summary", "summary_meta", "repro", "zhihu", "usage", "file", "size", "reading_goal", "reading_discipline", "reading_bookmark", "repro_resources"):
         if k in patch and patch[k] is not None:
             data[k] = patch[k]
@@ -148,20 +132,55 @@ def merge(sha, patch, path=None):
 
     if "figure_record" in patch:
         record = patch["figure_record"]
-        # 仅由图表解读接口构造，不保存截图或 base64。
+        # Constructed only by the figure endpoint without screenshots or base64 data.
         if isinstance(record, dict) and record.get("id"):
             records = data.setdefault("figures", [])
             records[:] = [r for r in records if r.get("id") != record["id"]]
             records.append(record)
 
-    if "note" in patch and isinstance(patch["note"], dict):
-        notes = data.setdefault("notes", [])
-        if patch["note"].get("text"):
-            notes.append(patch["note"])
+    if 'entry' in patch:
+        item = notebook_records.entry(patch['entry'])
+        data['entries'] = notebook_records.upsert(data.get('entries', []), item)
+    if 'del_entry' in patch:
+        nid = notebook_records.record_id(patch['del_entry'])
+        data['entries'] = [n for n in data.get('entries', []) if n.get('id') != nid]
+
+    if "note" in patch:
+        item = notebook_records.note(patch['note'])
+        # Undo supplies the full original record: preserve its anchor exactly.
+        if 'anchor_status' not in item:
+            item = note_anchors.attach_current(item, data.get('parse'))
+        data['notes'] = notebook_records.upsert(data.get('notes', []), item)
+
+    if 'edit_note' in patch:
+        request = patch['edit_note']
+        if not isinstance(request, dict) or set(request) != {'id', 'text'}:
+            raise ValueError('批注编辑格式无效')
+        nid = notebook_records.record_id(request['id'])
+        content = notebook_records.text(request['text'], '批注', 20000, required=True)
+        note = next((n for n in data.get('notes', []) if n.get('id') == nid), None)
+        if note is None:
+            raise ValueError('批注不存在')
+        note['text'] = content
 
     if "del_note" in patch:
-        nid = patch["del_note"]
+        nid = notebook_records.record_id(patch["del_note"])
         data["notes"] = [n for n in data.get("notes", []) if n.get("id") != nid]
+
+    if 'note_reanchor' in patch:
+        request = patch['note_reanchor']
+        parsed = data.get('parse') or {}
+        if not isinstance(request, dict) or request.get('parse_version') != parsed.get('parse_version'):
+            raise ValueError('解析版本已变更，请重新打开论文后定位')
+        idx = request.get('idx')
+        para = next((p for p in parsed.get('paras', []) if type(idx) is int and p.get('i') == idx), None)
+        if para is None or para.get('selectable') is False:
+            raise ValueError('定位段落不存在')
+        note = next((n for n in data.get('notes', []) if n.get('id') == request.get('id')), None)
+        if note is None:
+            raise ValueError('笔记不存在')
+        note['anchor_source'] = {'idx': idx, 'page': para.get('page'), 'text': para['text'], 'parse_version': parsed.get('parse_version')}
+        note.update(idx=idx, anchor_indices=[idx], anchor_status='attached', anchor_reason='manual')
 
     if "ask" in patch and isinstance(patch["ask"], dict):
         data.setdefault("asks", []).append(patch["ask"])
@@ -176,7 +195,7 @@ def merge(sha, patch, path=None):
 
 
 def library():
-    """书库索引：有本地记录的论文（按最近更新排序）。"""
+    """Return locally stored paper records sorted by most recently updated."""
     _ensure_dir()
     rows = []
     for name in os.listdir(STORE_DIR):

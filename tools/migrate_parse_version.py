@@ -1,16 +1,4 @@
-# -*- coding: utf-8 -*-
-"""把 store/ 里的旧版本缓存升到当前 PARSE_VERSION，并把批注/笔记/追问/体检按文本重新对位。
-
-PARSE_VERSION 8 -> 9 只改了两条切段规则（行尾脚注号、短半句并段），段号会小幅漂移
-（NBER 204->209、bert 143->146），直接沿用旧段号会让批注挂错段。这个脚本：
-  1. 用新解析器重解析每篇 PDF；
-  2. 用「旧段落文本 vs 新段落文本」的公共前缀/包含关系把旧段号映射到新段号；
-  3. 重写 parse（parse_version=9）并同步 annots / notes / asks / repro 里的 idx。
-
-用法：
-    python .tmp/migrate_v9.py --dry-run     # 只看映射，不写盘
-    python .tmp/migrate_v9.py               # 真写（先备份 store/ 到 .tmp/store_backup_v8/）
-"""
+"""Upgrade cached parses in store/ to the current PARSE_VERSION and remap annotations, notes, asks, and repro risks."""
 import io
 import json
 import os
@@ -34,7 +22,6 @@ def norm(s):
 
 
 def build_parse(full):
-    """和 server.parse_request 同一份结构。"""
     paras = m1_parse.parse_pdf(full)
     out = []
     for i, p in enumerate(paras):
@@ -61,7 +48,7 @@ def build_parse(full):
 
 
 def remap_idx(old_paras, new_paras, oi, hint=None):
-    """旧段号 -> 新段号：先比文本公共前缀，再退化到包含 + 长度接近。"""
+    # Map an old paragraph index to the new parse by prefix or substring match.
     if oi is None or not (0 <= oi < len(old_paras)):
         return oi
     old = norm(old_paras[oi]["text"])
@@ -80,7 +67,7 @@ def remap_idx(old_paras, new_paras, oi, hint=None):
     if cands:
         cands.sort(reverse=True)
         return cands[0][2]
-    # 兜底：公共前缀最长的那个
+    # Fallback to longest common prefix.
     best, bestn = -1, 0
     for ni, p in enumerate(new_paras):
         t = norm(p["text"])
@@ -164,7 +151,7 @@ def migrate_file(path, force=False):
 
 
 def repair_by_anchor(path):
-    """已升级但批注段号还是旧的：用 anchor.head（旧段前 8 个词）在新段落里重新找位置。"""
+    # Realign stale annotation indices using anchor.head against the updated paragraphs.
     with io.open(path, encoding="utf-8") as f:
         data = json.load(f)
     paras = (data.get("parse") or {}).get("paras") or []
@@ -205,7 +192,7 @@ def repair_by_anchor(path):
         for item in data.get(key) or []:
             if not isinstance(item, dict):
                 continue
-            # 笔记/追问没有 anchor.head，用旧段文本前缀兜底不了，保持原样
+            # Notes and asks lack anchor.head, so leave their indices unchanged.
     print("== %s 按 anchor.head 重对位：%d 条批注段号变化" % (
         os.path.basename(path), fixed))
     if not DRY:

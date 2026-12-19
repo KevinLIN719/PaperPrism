@@ -4,7 +4,11 @@
 <meta charset="utf-8">
 <title>PaperPrism · 原版式阅读（预览）</title>
 <script src="/vendor/pdf.min.js"></script>
+<link rel="stylesheet" href="/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="/reading-editor.css">
 <link rel="stylesheet" href="/buttons.css">
+<link rel="stylesheet" href="/book-mode.css">
+<link rel="stylesheet" href="/reading-region.css">
 <style>
   :root {
     --bg: #f6f4ef;
@@ -13,7 +17,7 @@
     --muted: #8a8275;
     --line: #e4ddcf;
     --accent: #b4532a;
-    --hi: rgba(255, 205, 0, .30);
+    --hi: rgba(222, 195, 104, .14);
   }
   * { box-sizing: border-box; }
   body {
@@ -22,7 +26,6 @@
     display: flex; height: 100vh; overflow: hidden;
   }
 
-  /* ---------- 左：原文页 ---------- */
   #stage { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   #bar {
     display: flex; align-items: center; gap: 2px 10px; padding: 6px 16px; flex-wrap: wrap;
@@ -33,7 +36,6 @@
   #drop { position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
           background: rgba(31, 41, 51, .55); z-index: 90; pointer-events: none; }
   #drop.on { display: flex; }
-  /* 演示实例常驻说明：这台机器上 PDF 会被留存，与「本机运行、PDF 不上传」的正式形态不同 */
   #demostrip { position: sticky; top: 0; z-index: 6; padding: 7px 16px; font-size: 12.5px; line-height: 1.55;
                background: #fdf3d8; color: #7a5c1f; border-bottom: 1px solid #eedcae; }
   #demostrip b { color: #6b4f14; }
@@ -47,21 +49,18 @@
     background: #fff; cursor: pointer; font: inherit;
   }
   #go { background: var(--accent); color: #fff; border-color: var(--accent); }
-  /* 窗口窄（比如演示时左半屏 1280px）时，状态文字先被截断，不要挤到按钮换行 */
+  /* Truncate status text before wrapping toolbar buttons on narrow viewports. */
   #stats {
     color: var(--muted); font-size: 12px; line-height: 1.2;
     flex: 1 1 auto; min-width: 0; text-align: right;
     white-space: normal; overflow-wrap: anywhere;
   }
-  /* 信息跟随按钮排布，文字底边与所在行的按钮底边对齐。 */
   #bar-meta { display: flex; align-items: flex-end; align-self: flex-end; justify-content: flex-end;
     flex: 1 1 300px; min-width: 0; gap: 2px 12px; flex-wrap: wrap; line-height: 1.2; }
-  /* 极窄窗口允许信息换行，保留完整成本。 */
   #usage {
     color: var(--muted); font-size: 12px; white-space: nowrap; flex: none;
     margin-left: auto; padding-left: 0; text-align: right;
   }
-  /* 页码显示框：跟着滚动变，也可以直接输入页码跳过去 */
   #pagemeter { display: flex; align-items: center; gap: 4px; flex: none; font-size: 12px; color: var(--muted); }
   #pnum {
     width: 46px; padding: 3px 4px; border: 1px solid var(--line); border-radius: 6px;
@@ -80,12 +79,10 @@
     border: 1px solid transparent;
     transition: background-color .08s linear, border-color .08s linear;
   }
-  .hit:hover { background: rgba(255, 205, 0, .14); border-color: rgba(180, 83, 42, .35); }
+  .hit:hover { background: rgba(222, 195, 104, .07); border-color: var(--muted); }
   .hit.on { background: var(--hi); border-color: rgba(180, 83, 42, .75); }
   .hit.caption { border-style: dashed; }
-  /* 页边角色色条：只在页边空白里画 3px，不碰正文 → 「哪几段被标过、什么角色」一眼可见 */
   .mark { position: absolute; width: 3px; border-radius: 2px; opacity: .85; pointer-events: none; }
-  /* 悬停段落的一句话预览（跟着鼠标走，不挡正文） */
   #ztip {
     position: fixed; z-index: 95; display: none; max-width: 300px; padding: 8px 10px;
     background: #fffdf7; border: 1px solid #e2d9c6; border-radius: 8px;
@@ -97,12 +94,10 @@
   #ztip .selfmade { display: inline-block; margin: 0 0 4px 6px; font-size: 11px; padding: 1px 6px; border-radius: 3px; background: #f0e2c8; color: #7a5c1f; }
   #ztip .zt { color: #8a8272; font-size: 11px; margin-top: 4px; }
 
-  /* ---------- 右：批注面板 ---------- */
   #panel {
     width: 460px; flex: none; border-left: 1px solid var(--line); background: var(--paper);
     display: flex; flex-direction: column; font-family: ui-sans-serif, system-ui, "Segoe UI", "PingFang SC", sans-serif;
   }
-  /* 顶部标签：每块独占整个面板高度 */
   #tabs { flex: none; display: flex; gap: 2px; padding: 8px 10px 0; border-bottom: 1px solid var(--line); background: #f6f2e9; }
   #tabs .tab {
     flex: 1; padding: 8px 4px; font-size: 12.5px; font-family: inherit; cursor: pointer;
@@ -150,7 +145,6 @@
   #panel .body { padding: 0 16px 20px; overflow: auto; font-size: 13px; line-height: 1.7; flex: 1; min-height: 120px; }
   .hint { color: var(--muted); font-size: 12px; }
   .explanation-note { color: #999; font-size: .875em; }
-  /* S3 版式诚实：非 arXiv 单/双栏版式在首屏常驻一条黄条，不自动消失，直到换下一篇 */
   #layoutwarn {
     margin: 0 0 10px; padding: 8px 12px; font-size: 12.5px; line-height: 1.6;
     background: #fdf3d8; color: #7a5a12; border: 1px solid #ead9a4; border-left: 4px solid #d9a521;
@@ -166,7 +160,6 @@
   .tag.k-code { background: #e5efe7; color: #2f5d43; }
   pre.anchor { margin: 8px 0 0; padding: 8px 10px; background: #f2eee5; border-radius: 6px; font-size: 11.5px; line-height: 1.6; white-space: pre-wrap; word-break: break-all; font-family: ui-monospace, Consolas, monospace; }
   hr { border: 0; border-top: 1px dashed var(--line); margin: 14px 0; }
-  /* 原文折叠块：点开段落先看到批注，原文一点展开 */
   .srcbox { margin: 12px 0 0; border-top: 1px dashed var(--line); padding-top: 9px; }
   .srcbox > summary { cursor: pointer; font-size: 12px; color: var(--muted); list-style: none; user-select: none; }
   .srcbox > summary::-webkit-details-marker { display: none; }
@@ -176,7 +169,6 @@
   .text { font-family: "Iowan Old Style", "Palatino Linotype", Georgia, serif; font-size: 13.5px; line-height: 1.8; color: #2b2721; }
   .text.code { font-family: ui-monospace, Consolas, "Courier New", monospace; font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; background: #f7f4ec; border-radius: 6px; padding: 8px 10px; }
   .todo { margin-top: 18px; padding: 10px 12px; border-left: 3px solid #d8cbb0; background: #faf6ec; color: #7a7160; font-size: 12px; line-height: 1.7; }
-  /* 逐段批注（标记只放在右栏，正文保持原来"悬浮/点选整段变黄"的样子） */
   .annbox { margin: 10px 0 4px; padding: 9px 11px; border-left: 3px solid #c9a227; background: #fffdf3; border-radius: 4px; }
   .annbox .role { display: inline-block; margin-bottom: 5px; font-size: 11px; padding: 1px 7px; border-radius: 3px; color: #fff; }
   .mk-背景 { background: #8a8f98; } .mk-缺口 { background: #c0563f; } .mk-方法 { background: #2f6f9f; }
@@ -226,7 +218,6 @@
   .rep .rlink { color: #2f6f9f; text-decoration: none; }
   .rep .rlink:hover { text-decoration: underline; }
   .rep .warn { color: #8a6b1f; }
-  /* 左右留 16px：跟上面摘要卡片、下面术语表的文字左边线对齐（这一行原本顶到面板边缘） */
   .legend { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 16px 4px; align-items: center; }
   .legend b { font-size: 11.5px; color: #8a8272; font-weight: 500; margin-right: 2px; }
   .legend i, .legend button { font-style: normal; font-size: 11px; padding: 1px 7px; border-radius: 3px; color: #fff; }
@@ -239,7 +230,6 @@
   .annbox .terms i.sm::before { content: "◆ "; font-size: 9px; }
   #note { margin-top: 14px; padding: 10px 12px; border-radius: 8px; background: #fff5d6; border: 1px solid #e8d9a6; color: #6d5c25; font-size: 12.5px; display: none; }
 
-/* ---------- 第一跳摘要卡片 ---------- */
 #sumcard:empty { display: none; }
 #sumcard {
   padding: 14px 16px 18px;
@@ -277,7 +267,6 @@
 .annrow { margin-bottom: 6px; line-height: 1.55; }
 .annrow span { display: block; color: #6d675d; font-size: 11.5px; }
 
-/* ---------- 知乎讨论卡（知乎站内搜索 API） ---------- */
 #zhihucard { margin-top: 12px; }
 #zhihucard:empty { display: none; }
 .zh { border: 1px solid #e6e0d3; border-radius: 8px; padding: 11px 13px; background: #fcfbf7; }
@@ -305,7 +294,6 @@
 .zh .zempty a:hover, .zh .badrow a:hover { text-decoration: underline; }
 .zh .zweak { font-size: 11.5px; color: #8a8272; line-height: 1.6; margin-top: 2px; }
 
-  /* ---------- 路线：按文本顺序把全文串成一条线 ---------- */
   #rbody { padding: 12px 12px 30px 6px; }
   #rhead { display: flex; flex-wrap: wrap; gap: 5px; margin: 2px 0 14px 20px; align-items: center; }
   #rhead .rh-lbl { font-size: 11px; color: #8a8272; margin-right: 2px; }
@@ -325,7 +313,6 @@
   .rsh::after { content: ""; flex: 1; height: 1px; background: #efe8db; align-self: center; }
 
   .rnode { position: relative; padding: 0 0 10px 22px; cursor: pointer; }
-  /* 竖线：每段自己画一段，颜色跟着角色走，所以线条是"接力"上色的 */
   .rnode::before { content: ""; position: absolute; left: 7px; top: -4px; bottom: 0; width: 2px; background: #e7e0d4; }
   .rnode::after { content: ""; position: absolute; left: 7px; top: 16px; width: 12px; height: 2px; background: #e7e0d4; }
   .rnode .rdot { position: absolute; left: 2px; top: 11px; width: 12px; height: 12px; border-radius: 50%;
@@ -341,7 +328,6 @@
   .rnode.norole .rcard { opacity: .62; }
   .rnode.dim { display: none; }
 
-  /* 只有左侧竖线跟角色同色，其余三边统一深棕 */
   .rnode.r-背景 .rcard { border-left-color: #8a8f98; }
   .rnode.r-缺口 .rcard { border-left-color: #c0563f; }
   .rnode.r-方法 .rcard { border-left-color: #2f6f9f; }
@@ -365,6 +351,9 @@
 
   #pages.figure-mode .page { cursor: crosshair; touch-action: none; user-select: none; }
   #pages.figure-mode .hit, #pages.figure-mode .figure-record-target { pointer-events: none; }
+  #pages .page-index-target {position:absolute;cursor:pointer;background:transparent;border:1px dashed transparent;padding:0;border-radius:2px}
+  #pages .page-index-target:hover,#pages .page-index-target:focus-visible {border-color:var(--accent);background:transparent}
+  #pages.figure-mode .page-index-target {pointer-events:none}
   .figure-selection { position: absolute; border: 2px solid #247b85; background: #247b8520; pointer-events: none; box-sizing: border-box; z-index: 20; }
   #figure-preview { max-width: 100%; border: 1px solid #ddd4c4; background: white; }
   #figure-toggle[aria-pressed="true"] { background: #247b85; color: white; }
@@ -394,9 +383,9 @@
 </style>
 
 <style>
-/* 模型设置弹窗（只在点「设置」时出现，不占主界面） */
 .setmask { position: fixed; inset: 0; background: rgba(40,35,28,.42); display: none; align-items: center; justify-content: center; z-index: 90; }
 .setmask.on { display: flex; }
+.setmask .setbox { max-height: 90vh; overflow-y: auto; box-sizing: border-box; }
 .setbox { width: min(520px, 92vw); background: #fffdf8; border: 1px solid #ddd4c4; border-radius: 12px; padding: 18px 18px 14px; box-shadow: 0 18px 50px rgba(60,50,35,.25); font-size: 13px; color: #333; }
 .seth { display: flex; align-items: center; justify-content: space-between; font-size: 14px; margin-bottom: 6px; }
 .setx { cursor: pointer; color: #8a8272; padding: 0 4px; }
@@ -413,6 +402,8 @@
 </style>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="/reader-minimal.css">
+<link rel="stylesheet" href="/reading-layout.css">
+<link rel="stylesheet" href="/reading-theme.css">
 </head>
 <body>
 
@@ -426,7 +417,7 @@
       <summary class="brand" aria-label="PaperPrism 菜单">PaperPrism <span aria-hidden="true">⌄</span></summary>
       <div id="brand-menu-panel">
         <button id="delete-paper" title="删除列表中选中的PDF，可选择保留阅读记录" aria-label="删除论文">删除论文</button>
-        <button id="setbtn" title="模型设置：换厂商 / 换模型 / 换 key">设置</button>
+        <button id="setbtn" title="配置正文模型、视觉模型和知乎密钥">设置</button>
       </div>
     </details>
     <select id="pick"></select>
@@ -434,8 +425,10 @@
     <button id="zout">−</button>
     <button id="zin">＋</button>
     <span id="pagemeter" title="当前页 / 总页数：可以直接输入页码跳过去"><input id="pnum" type="text" inputmode="numeric" value="—"><span id="ptot">/ —</span></span>
-    <button id="figure-toggle" aria-pressed="false" title="拖动框选一张图或表，Esc 取消">框选图表</button>
-    <button id="forget" title="丢掉这篇的本地记录，全部重新生成">重新生成</button>
+    <button id="figure-toggle" aria-pressed="false" title="在单页框选图、表或公式，Esc 退出">区域解读</button>
+    <button id="forget" title="重新生成当前论文的摘要与模型批注，保留个人阅读记录">重算摘要与批注</button>
+    <button id="layout-open" aria-haspopup="dialog" title="自定义工作区布局"><svg width="15" height="14" viewBox="0 0 16 14" fill="none" stroke="currentColor" aria-hidden="true"><rect x="1" y="1" width="14" height="12" rx="1"/><path d="M6 1v12M6 6h9"/></svg>布局</button>
+    <select id="layout-more" aria-label="临时打开已隐藏模块" hidden></select>
     <div id="bar-meta"><span id="stats">原版式 · 段落可点</span>
     <span id="usage"></span></div>
   </div>
@@ -455,16 +448,19 @@
 </dialog>
 <div id="panel">
   <div id="tabs">
-    <button class="tab on" data-tab="sum">摘要</button>
+    <button class="tab on" data-tab="sum">概览</button>
     <button class="tab" data-tab="route">路线<span class="n" id="nrt"></span></button>
     <button class="tab" data-tab="para">本段<span class="n" id="npara"></span></button>
-    <button class="tab" data-tab="ask">追问</button>
     <button class="tab" data-tab="figure">图表</button>
-    <button class="tab" data-tab="zh">知乎<span class="n" id="nzh"></span></button>
+    <button class="tab" data-tab="ask">追问</button>
+    <button class="tab" data-tab="notes">笔记<span class="n" id="notes-count"></span></button>
   </div>
 
   <div id="sumpane" class="pane on">
-    <div class="summary-actions"><button id="sum" title="重新生成摘要、主张和术语，会产生一次模型调用">重跑摘要</button></div>
+    <button id="resume-reading" style="margin:12px 16px 0" hidden></button>
+    <div class="overview-goal"><label for="overview-goal">阅读目的</label>
+      <select id="overview-goal"></select><button id="overview-route">查看路线 →</button>
+    </div>
     <div id="sumcard"></div>
     <div id="terms">
       <details id="term-drawer"><summary>术语表<span id="termcount"></span></summary>
@@ -473,6 +469,12 @@
       <div id="termdef"></div>
       </details>
     </div>
+    <details id="zh-drawer" class="panel-drawer">
+      <summary>拓展阅读 · 知乎 <span class="n" id="nzh"></span></summary>
+      <p class="hint" id="zhhint">打开论文后可查看相关讨论。外部观点请与论文原文分开核对。</p>
+      <div id="zhihucard"></div>
+    </details>
+    <div class="summary-actions"><button id="sum" title="重新生成摘要、主张和术语，会产生一次模型调用">重跑摘要</button></div>
   </div>
 
   <div id="routepane" class="pane">
@@ -481,6 +483,14 @@
       <select id="reading-goal" style="margin-left:6px;padding:4px;font:inherit">
         <option value="screen">快速筛选</option><option value="present">课堂／组会</option><option value="reproduce">准备复现</option>
       </select>
+    <details id="full-route" class="panel-drawer">
+      <summary>全文路线<span id="route-total" class="hint"></span></summary>
+      <div id="legend" class="legend" style="display:none"></div>
+      <div class="body" id="rbody">
+      <p class="hint" id="rhint">打开一篇论文后，这里会按原文顺序把每一段串成一条路线：
+        章节 → 段落，每段一句概要，颜色是它在全文里扮演的角色。点一行跳到对应的原文。</p>
+      </div>
+    </details>
       <div id="task-guide"></div>
       <div id="repro-workbench" hidden>
         <label for="repro-discipline">学科领域</label>
@@ -493,14 +503,7 @@
         <div id="reprocard"></div>
       </div>
     </div>
-    <details id="full-route" class="panel-drawer">
-      <summary>全文路线<span id="route-total" class="hint"></span></summary>
-      <div id="legend" class="legend" style="display:none"></div>
-      <div class="body" id="rbody">
-      <p class="hint" id="rhint">打开一篇论文后，这里会按原文顺序把每一段串成一条路线：
-        章节 → 段落，每段一句概要，颜色是它在全文里扮演的角色。点一行跳到对应的原文。</p>
-      </div>
-    </details>
+
   </div>
 
   <div id="parapane" class="pane">
@@ -512,6 +515,7 @@
 
   <div id="askbox" class="pane">
     <div class="body" style="padding-top:14px">
+      <div id="ask-scope" class="hint"></div>
       <textarea id="askq" placeholder="追问这篇论文（选中某段再问，会带着那段原文）：例如「它和 baseline 差在哪」"></textarea>
       <div id="askrow">
         <button id="askgo">问</button>
@@ -522,26 +526,40 @@
   </div>
 
   <div id="figurepane" class="pane"><div class="body" style="padding-top:14px">
-    <p class="hint">点击「框选图表」，在单页内拖动选取图或表，可将图注一起框入。Esc 取消。</p>
-    <p id="figure-status" class="hint" role="status">尚未选取图表。</p>
-    <img id="figure-preview" alt="所选图表预览" hidden>
-    <p><button id="figure-explain" hidden>解读图表</button> <button id="figure-return" hidden>回到原图</button> <button id="figure-clear" hidden>清除选区</button></p>
+    <div id="catalogue-anchor"></div>
+    <p class="hint">使用「区域解读」在单页框选图、表或公式。Esc 退出。</p>
+    <p id="figure-status" class="hint" role="status">尚未选择区域。</p>
+    <img id="figure-preview" alt="选区预览" hidden>
+    <p><button id="figure-explain" hidden>解读图表</button> <button id="equation-manual" hidden>公式 LaTeX 与释义</button> <button id="table-manual" hidden>读取表格</button> <button id="figure-return" hidden>回到原图</button> <button id="figure-clear" hidden>清除选区</button></p>
     <p class="hint">点击解读后，选区截图与相关正文会发送给配置的视觉模型。解读记录保存到本地书库，仅保留选区坐标与文字，不保存截图。</p>
     <div id="figure-result" aria-live="polite"></div>
     <h3>图表解读记录</h3><div id="figure-history"></div>
   </div></div>
-  <div id="zhipane" class="pane">
-    <div class="body" style="padding-top:14px">
-      <p class="hint" id="zhhint" style="margin:0 0 10px">打开一篇论文后，这里会列出知乎上正在讨论的相关内容 ——
-        每一栏都是本文里的一个术语，点进去是别人写过的讨论，不是模型编的答案。</p>
-      <div id="zhihucard"></div>
+  <div id="notespane" class="pane">
+    <div class="entry-actions"><button id="entry-new" class="primary">＋ 新建笔记</button><button id="entry-review">整理读后回顾</button><button id="entry-undo" disabled>撤销删除</button></div>
+    <div class="notebook-tools">
+      <input id="notebook-query" type="search" placeholder="搜索笔记、问题和原文" aria-label="搜索阅读记录">
+      <select id="notebook-kind" aria-label="筛选阅读记录">
+        <option value="">全部</option><option>个人批注</option><option>待定位</option>
+        <option>书签</option><option>追问</option><option>图表</option>
+        <option>独立笔记</option><option>公式</option><option>收藏</option><option>待解决</option><option>已解决</option><option>读后回顾</option>
+      </select>
+      <button id="notebook-export">导出笔记</button>
+    </div>
+    <div class="body">
+      <div class="notebook-filters">
+        <span id="notebook-status" class="hint" role="status"></span>
+        <select id="notebook-tag" aria-label="按标签精确筛选" hidden></select>
+        <button id="notebook-pending" hidden>待解决</button>
+        <button id="notebook-reset" hidden>清除筛选</button>
+      </div>
+      <div id="notebook-list"></div>
     </div>
   </div>
 </div>
 
-<!-- 模型设置：换厂商 / 换模型 / 换 key。写 llm.settings.json，改完不用重启 -->
-<div id="setmask" class="setmask"><div class="setbox" role="dialog" aria-label="模型设置">
-  <div class="seth"><b>模型设置</b><span id="setclose" class="setx" title="关闭">✕</span></div>
+<div id="setmask" class="setmask"><div class="setbox" role="dialog" aria-label="模型与知乎设置">
+  <div class="seth"><b>模型与知乎设置</b><span id="setclose" class="setx" title="关闭">✕</span></div>
   <p class="sethint">默认走 DeepSeek。想换厂商就先选个预设，再按你账号里实际的模型名核对一遍。保存后立刻生效，不用重启。</p>
   <label class="setrow"><span>预设</span><select id="setpreset"></select></label>
   <label class="setrow"><span>接口地址</span><input id="setbase" type="text" spellcheck="false" placeholder="https://api.deepseek.com/v1"></label>
@@ -553,9 +571,16 @@
     <label class="setrow"><span>视觉模型</span><input id="vision-model" type="text" placeholder="DeepSeek 默认 deepseek-flash"></label>
     <label class="setrow"><span>视觉密钥</span><input id="vision-key" type="password" placeholder="留空保留已有配置；同地址可复用正文密钥"></label>
   </details>
+  <details id="zhihu-settings" style="margin:12px 0">
+    <summary>知乎拓展阅读（可选）<span id="zhihu-source"></span></summary>
+    <p class="sethint">在<a href="https://developer.zhihu.com/profile" target="_blank" rel="noopener noreferrer">知乎开发者个人中心</a>申请自己的 Access Secret。保存到本机 settings.json 后，阅读时可能自动向知乎发送论文检索词，消耗你的搜索额度。</p>
+    <label class="setrow"><span>知乎密钥</span><input id="zhihu-secret" type="password" spellcheck="false" autocomplete="off" placeholder="Access Secret，留空不修改"></label>
+    <label id="zhihu-remove-row" hidden><input id="zhihu-remove" type="checkbox"> 清除界面保存的密钥，回退到环境变量或 .env</label>
+    <p class="sethint">保存后回到「概览 → 拓展阅读 · 知乎」点「重试」或「重搜」验证。</p>
+  </details>
   <p class="setmeta" id="setmeta"></p>
   <div class="setacts">
-    <button id="settest">测试连接</button>
+    <button id="settest">测试模型连接</button>
     <button id="setsave" class="primary">保存</button>
     <span id="setstat" class="setstat"></span>
   </div>
@@ -568,11 +593,10 @@ const statsEl = $("#stats");
 let state = { paras: [], sizes: {}, zoom: 1, sel: -1, doc: null, fitW: 0, summary: null, drawn: new Set(), obs: null,
   annots: {}, annoTotal: 0, annoDone: 0, annoFail: 0, annoToken: 0,
   path: "", sha: "", notes: [], asks: [], meta: null, fromCache: false, layout: null,
-  usage: null, statsBase: "", modelName: "", usdCny: 7.1 };   // usdCny：美元→人民币，由 /api/health 覆盖
+  usage: null, statsBase: "", modelName: "", usdCny: 7.1 }; // Overridden by /api/health
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = "/vendor/pdf.worker.min.js";
 
-/* ---------- 载入论文列表 ---------- */
 async function loadList() {
   const r = await fetch("/api/papers");
   const d = await r.json();
@@ -588,7 +612,6 @@ async function loadList() {
   });
 }
 
-/* ---------- 拖入本地 PDF ---------- */
 async function importPdf(file) {
   if (!file) return;
   if (!/\.pdf$/i.test(file.name)) {
@@ -637,8 +660,6 @@ function bindDrop() {
   });
 }
 
-/* ---------- 解析 + 渲染 ---------- */
-/* 把一次「跑完的结果」写进本地书库：解析、摘要、批注、体检分批到达，分批存 */
 function warnBar(msg) {
   const el = $("#stats");
   if (!el) return;
@@ -649,9 +670,8 @@ function warnBar(msg) {
 }
 
 async function saveStore(patch, forPath) {
-  // forPath：这篇论文的结果属于哪个文件。异步结果晚到时 state.path 可能已经换成别的论文，
-  // 用当前 state.path 落盘会把 A 篇的摘要写进 B 篇（2026-11-14 真实踩到：NBER 里存着 attention 的摘要）。
   const target = forPath || state.path;
+  const token = state.annoToken;
   if (!target) return null;
   try {
     const res = await fetch("/api/store", {
@@ -663,12 +683,11 @@ async function saveStore(patch, forPath) {
     if (data.error) throw new Error(data.error);
     return data;
   } catch (err) {
-    // 静默失败最坑：用户以为存好了，下次打开却没有。这里必须说出来，但要说对原因。
     console.warn("存本地书库失败", err);
+    if (!currentSession(target, token)) return null;
     const msg = String(err.message || err);
     const key = target + "|" + msg;
     if (msg.indexOf("找不到这个 PDF") >= 0) {
-      // 文件被移走/删掉：解析和摘要都还在内存里，只是没处存，不必每批都喊一次
       if (saveStore._lastWarn !== key) {
         saveStore._lastWarn = key;
         warnBar("⚠ 这篇 PDF 已经不在 papers/ 里了（被移动或删除），结果存不进书库。放回原位置重新打开就能存下。");
@@ -681,11 +700,7 @@ async function saveStore(patch, forPath) {
   }
 }
 
-/* 有些 PDF（NBER 工作论文这类）的文本层一行就是一个 block：段落文字虽然并对了，
-   rects 却是一行一个，热区就成了一串单行黄框。这里按「同页 + 左边缘相近 + 纵向间距
-   不到一行」把逐行矩形并成栏内块。解析器（m1_parse.coalesce_rects）对新解析的论文
-   做同样的事；这一段兜住旧书库里已经存好的数据，打开即生效，不用重跑模型。 */
-// 同一段里完全被其他热区包住的碎片不再单独描边或画侧线。
+/* Coalesce single-line rects into column blocks for legacy cached parses (matches m1_parse.coalesce_rects). */
 function removeContainedRects(rects) {
   const contains = (outer, inner) => outer.page === inner.page
     && outer.bbox[0] <= inner.bbox[0] + .5 && outer.bbox[1] <= inner.bbox[1] + .5
@@ -705,7 +720,7 @@ function normalizeRects(paras) {
       for (const o of out) {
         if (o.page !== r.page) continue;
         const ob = o.bbox, oh = Math.max(ob[3] - ob[1], 1);
-        // 只认同一条左边缘：正文绕图排时上半截窄、下半截宽，右边缘对齐也不能并
+        // Match left edge only; right-aligned wrap-around lines with different left edges must stay separate.
         const sameCol = Math.abs(b[0] - ob[0]) <= 25;
         const gap = b[1] - ob[3];
         if (sameCol && gap <= Math.max(2, Math.min(h, oh) * 0.9) && gap >= -1) { tgt = o; break; }
@@ -722,9 +737,6 @@ function normalizeRects(paras) {
   return paras || [];
 }
 
-/* S3 版式诚实：arXiv 单/双栏是回归验证过的版式；三栏及以上、或连标题都没识别到时，
-   在首屏常驻一条提示（不自动消失，直到换下一篇），并注明锚点可能错位。
-   判据只用解析结果本身：段落 col 的最大值 = 该 PDF 出现过的最大栏数；title 段数 = 标题识别情况。 */
 function layoutState(paras) {
   const n = paras.length;
   let maxCol = 0, titles = 0, heads = 0;
@@ -737,7 +749,6 @@ function layoutState(paras) {
   const cols = n ? maxCol + 1 : 0;
   if (n === 0) return { verified: false, cols: 0, why: "没有抽取到正文段落（可能是扫描件 / 图片型 PDF）" };
   if (cols >= 3) return { verified: false, cols: cols, why: "该版式（" + cols + " 栏）未验证" };
-  // 连标题和章节标题都没识别出来，说明这份 PDF 的版式规则基本没对上（不是「标题那一块丢了」）
   if (n >= 30 && titles === 0 && heads === 0) {
     return { verified: false, cols: cols, why: "未识别到标题与章节标题，版式可能未被完全识别" };
   }
@@ -756,15 +767,12 @@ function showLayoutWarn(paras) {
   return st;
 }
 
-/* ---------- 成本/篇：页脚要写明耗时、成本、tokens、模型名、版式是否已验证 ---------- */
-/* 一次摘要可能就是 1 次调用、也可能分块读十几次，批注还是每 4 段一批：
-   所以这里把每次调用的 usage 累加起来，成本用后端按官网牌价算好的 cost_usd（美元）。 */
 function usageAdd(meta) {
   const c = (meta && meta.cost) || null;
   const tok = c ? Number(c.tokens) || 0 : Number((meta && meta.usage || {}).total_tokens) || 0;
   if (!tok && !c) return;
   const cur = state.usage || (state.usage = { tokens: 0, cny: 0, usd: 0, model: "", unpriced: false });
-  // 老记录只存了美元（没有 cny 字段）：先按汇率补一个起点，不然累加会把它抹掉
+  // Backfill CNY from USD for legacy records that lack a cny field.
   if (cur.cny === null || cur.cny === undefined) {
     cur.cny = (Number(cur.usd) || 0) * (Number(state.usdCny) || 7.1);
   }
@@ -772,7 +780,7 @@ function usageAdd(meta) {
   if (c) {
     if (c.cost_cny === null || c.cost_cny === undefined) {
       if (c.cost_usd === null || c.cost_usd === undefined) cur.unpriced = true;
-      // 旧后端只给美元 / 或只给了美元：按当前汇率折一下，别让页脚整块消失
+      // Convert USD-only cost payloads using the active exchange rate.
       else cur.cny = Number(cur.cny || 0) + (Number(c.cost_usd) || 0) * (Number(c.usd_cny) || state.usdCny);
     } else {
       cur.cny = Number(cur.cny || 0) + (Number(c.cost_cny) || 0);
@@ -789,7 +797,7 @@ function fmtTokens(n) {
   return n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(n);
 }
 
-/* 人民币金额：几毛钱的时候多留一位，不然 ¥0.05 看着像免费 */
+/* Keep 3 decimals below ¥0.10 so small costs remain visible. */
 function fmtCny(v) {
   const n = Number(v) || 0;
   if (n >= 1) return n.toFixed(2);
@@ -807,7 +815,6 @@ function usageText() {
   return head + " · 成本 ≈¥" + fmtCny(cny);
 }
 
-/* 状态行 = 基础信息（段数/耗时/版式，解析时写入）+ 累计用量（摘要与批注陆续到达时补上） */
 function refreshStats() {
   const t = usageText();
   const el = $("#usage");
@@ -816,17 +823,60 @@ function refreshStats() {
   statsEl.textContent = state.statsBase;
 }
 
+const noteDrafts = new Map(), questionDrafts = new Map();
+let noteEditor = null;
+function currentSession(path, token) { return path === state.path && token === state.annoToken; }
+function rememberNoteDraft() {
+  if (!noteEditor) return;
+  if (noteEditor.box.value) noteDrafts.set(noteEditor.key, noteEditor.box.value);
+  else noteDrafts.delete(noteEditor.key);
+}
+function paragraphDraftKey(i) {
+  const p = state.paras[i];
+  return JSON.stringify([state.sha || state.path, i, p.page, p.anchor || null, p.text]);
+}
 async function run() {
+  const opening = openSelectedPaper();
+  const token = state.annoToken;
+  try { await opening; }
+  catch (err) {
+    if (token === state.annoToken) {
+      state.paras = []; state.sel = -1; state.doc = null;
+      statsEl.textContent = "打开失败：" + String(err.message || err);
+    }
+    console.warn("打开论文失败", err);
+  }
+}
+async function openSelectedPaper() {
+  if (typeof leaveReadingPosition === 'function') leaveReadingPosition();
+  if (typeof resetReadingSearch === 'function') resetReadingSearch();
+  if (typeof resetReadingNavigation === 'function') resetReadingNavigation();
   resetFigureCatalogue();
   leaveReadingBookmark();
   restoreReproResources(null);
   const path = $("#pick").value;
   if (!path) return;
+  BookMode.reset();
+  clearFigure();
+  rememberNoteDraft();
+  if (state.path) {
+    if ($('#askq').value) questionDrafts.set(state.path, $('#askq').value);
+    else questionDrafts.delete(state.path);
+  }
+  noteEditor = null;
+  const token = ++state.annoToken;
+  state.paras = []; state.sel = -1; state.doc = null; state.sha = "";
+  state.summary = null; state.annots = {}; state.notes = []; state.asks = []; state.entries = [];
+  if (typeof resetNotebook === "function") resetNotebook();
+  $('#pbody').innerHTML = '<p class="hint">打开论文后请选择段落。</p>';
+  $('#askq').value = questionDrafts.get(path) || '';
+  $('#askgo').disabled = true; $('#sum').disabled = true;
+  $('#sumcard').innerHTML = ''; renderAsks();
   statsEl.textContent = "打开中…";
   pagesEl.innerHTML = "";
   state.drawn = new Set();
   state.path = path;
-  zhihuKey = "";        // 换论文了：允许这次重新触发知乎搜索
+  zhihuKey = "";
   const zc = $("#zhihucard");
   if (zc) zc.innerHTML = "";
   const zhH = $("#zhhint");
@@ -834,62 +884,53 @@ async function run() {
   const zhN = $("#nzh");
   if (zhN) zhN.textContent = "";
 
-  // 先问本地书库：命中就直接回放，一次模型调用都不发
-  try {
-    const op = await fetch("/api/open", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path }),
-    });
-    const od = await op.json();
-    if (od.sha) state.sha = od.sha;
-    if (!od.error && od.cached) { await restoreBundle(od.bundle); return; }
-  } catch (err) {
-    console.warn("读本地书库失败，退回重新解析", err);
-  }
+  // Only re-parse on an explicit cache miss so playback errors do not retrigger generation.
+  const op = await fetch("/api/open", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+  const od = await op.json();
+  if (!currentSession(path, token)) return;
+  if (od.error || typeof od.cached !== 'boolean') throw new Error(od.error || "书库返回的数据无效");
+  if (od.sha) state.sha = od.sha;
+  state.pageIndex = !!od.page_index;
+  if (od.cached) return restoreBundle(od.bundle, token);
 
-  const t0 = performance.now();
   const res = await fetch("/api/parse", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ path }),
   });
   const data = await res.json();
+  if (!currentSession(path, token)) return;
   if (data.error) { statsEl.textContent = "出错：" + data.error; return; }
-  const parseMs = Math.round(performance.now() - t0);
-
-  state.paras = normalizeRects(data.paras);
-  state.parseVersion = data.parse_version || null;   // 状态行显示「解析 v10」，用来区分缓存/新解析
-  showLayoutWarn(state.paras);
-  state.sizes = data.page_sizes;
-  state.sel = -1;
-
-  const t1 = performance.now();
-  // path 形如 papers/xxx.pdf 或 papers/imported/xxx.pdf，去掉 papers/ 前缀即 /pdf/ 下的相对路径
-  const pdfRel = path.replace(/^papers\//, "").split("/").map(encodeURIComponent).join("/");
-  await renderPdf("/pdf/" + pdfRel, data.pages, parseMs, t1, true);
-  // parse_version 一定要存：服务端靠它判断书库里的解析结果是哪一版规则产出的，
-  // 丢了就会被当成过期数据，每次打开都重新解析 + 重新批注（白花钱）。
-  saveStore({ parse: { count: data.count, pages: data.pages, parse_version: data.parse_version,
-                       page_sizes: data.page_sizes, paras: data.paras } });
-  loadReadingBookmark(null);
+  // Server migrates existing notes when saving a new parse; restore records before enabling edits.
+  const saved = await saveStore({ parse: { count: data.count, pages: data.pages, parse_version: data.parse_version,
+    geometry_version: data.geometry_version, page_sizes: data.page_sizes, paras: data.paras,
+    ocr_book: !!data.ocr_book, ocr_layout_version: data.ocr_layout_version,
+    reading_mode: data.reading_mode, book_outline: data.book_outline } }, path);
+  if (!currentSession(path, token)) return;
+  if (!saved) throw new Error("无法保存新解析，暂不覆盖原有阅读记录。请检查书库后重试。");
+  await restoreBundle({ ...saved.reading_bundle, parse: data }, token, true);
 }
 
-/* 书库命中：解析结果、摘要、批注、体检、我的批注、追问记录全部回放 */
-async function restoreBundle(b) {
+async function restoreBundle(b, openToken = state.annoToken, fresh = false) {
+  const path = state.path;
   const parse = b.parse || {};
+  BookMode.prepare(path, parse);
+  syncReaderMode();
   state.paras = normalizeRects(parse.paras || []);
   state.parseVersion = parse.parse_version || null;
   showLayoutWarn(state.paras);
   state.sizes = parse.page_sizes || {};
   state.sel = -1;
-  state.fromCache = true;
+  state.fromCache = !fresh;
 
-  const t0 = performance.now();
   const pdfRel = state.path.replace(/^papers\//, "").split("/").map(encodeURIComponent).join("/");
-  await renderPdf("/pdf/" + pdfRel, parse.pages || 0, 0, t0, false);
+  await renderPdf("/pdf/" + pdfRel, openToken);
+  if (!currentSession(path, openToken)) return;
 
-  // renderPdf 会把状态清空（正常流程要重新跑），所以缓存的回放必须在它之后赋值
   figureRecords = b.figures || [];
   renderFigureHistory();
   state.askReviews = b.ask_reviews || {};
@@ -904,13 +945,12 @@ async function restoreBundle(b) {
   state.annots = {};
   Object.values(b.annots || {}).forEach((a) => { if (a && a.idx !== undefined) state.annots[Number(a.idx)] = a; });
   state.notes = b.notes || [];
+  state.entries = b.entries || [];
   state.asks = b.asks || [];
 
-  // 摘要 + 批注 + 体检：直接用存下来的，不再调模型
-  if (state.summary) renderSummary(state.summary, b.summary_meta || { model: "本地缓存", ms: 0, mode: "single", chars: 0 });
-  // 体检卡也要回放：以前只在下一次 reproCheck 时才有内容，缓存命中就一直是空的（还会残留上一篇的卡）
+  state.summaryMeta = b.summary_meta || { model: "本地缓存", ms: 0, mode: "single", chars: 0 };
+  if (state.summary) renderSummary(state.summary, state.summaryMeta);
   showDisciplineRepro();
-  // 逐段批注：只统计「有正文的段」（图注不做逐段批注，本来就没有色条）
   let annoableTotal = 0;
   let annoHave = 0;
   state.paras.forEach((p, i) => {
@@ -930,29 +970,38 @@ async function restoreBundle(b) {
   renderAsks();
 
   loadReadingBookmark(b.reading_bookmark);
+  renderRoute();
+  syncReadingOverview();
+  loadReadingPosition();
+  BookMode.render();
 
-  // 老记录可能只存了解析（缓存刚做出来的那几篇），缺哪块补哪块，别让摘要页空着
+  // Backfill missing summary or annotations for legacy parse-only cached entries.
   state.usage = b.usage || null;
+  if (readingByRegion()) {
+    state.statsBase = localReadingStatus();
+    refreshStats();
+    return;
+  }
   const token = state.annoToken;
   const pending = new Map();
   if (!state.summary) pending.set("摘要", summarize);
   if (annoLeft) pending.set(`逐段批注补 ${annoLeft} 段`, annotateAll);
   const updateRestoreStatus = () => {
-    if (token !== state.annoToken) return;
-    state.statsBase = "从本地书库恢复" +
+    if (token !== state.annoToken || readingByRegion()) return;
+    state.statsBase = (fresh ? "实时解析" : "从本地书库恢复") +
       (pending.size ? ` · 正在补生成：${[...pending.keys()].join(" / ")}` : "");
     refreshStats();
   };
   updateRestoreStatus();
   for (const [label, runTask] of pending) {
-    Promise.resolve().then(() => token === state.annoToken ? runTask() : undefined).catch((err) => {
+    Promise.resolve().then(() => token === state.annoToken && !readingByRegion() ? runTask() : undefined).catch((err) => {
       if (token === state.annoToken) warnBar(`补生成失败：${label} · ${err.message || err}`);
     }).finally(() => {
       pending.delete(label);
       updateRestoreStatus();
     });
   }
-  maybeZhihu();   // 有缓存就直接显示，没有才真去搜；同一篇只搜一次
+  if (state.summary) maybeZhihu();
 }
 
 function fitWidth(width) {
@@ -960,7 +1009,8 @@ function fitWidth(width) {
   return Math.max(0.3, Math.min(2.6, avail / width));
 }
 
-async function renderPdf(url, npages, parseMs, t1, autoRun) {
+async function renderPdf(url, token = state.annoToken) {
+  const path = state.path;
   routeFilter = '';
   $('#full-route').open = false;
   $('#term-drawer').open = false;
@@ -975,12 +1025,13 @@ async function renderPdf(url, npages, parseMs, t1, autoRun) {
   figureRecords = [];
   renderFigureHistory();
   const doc = await pdfjsLib.getDocument(url).promise;
+  if (!currentSession(path, token)) { doc.destroy?.(); return; }
   state.doc = doc;
   state.zoom = fitWidth(state.sizes["1"] ? state.sizes["1"][0] : 612);
   await paintPages();
-  const renderMs = Math.round(performance.now() - t1);
-  state.usage = null;                       // 换论文：用量清零，等新的摘要/批注回来再累加
-  state.statsBase = "实时解析 · 摘要生成中…";   // 摘要回来后改成「实时解析生成」
+  if (!currentSession(path, token)) return;
+  state.usage = null;
+  state.statsBase = readingByRegion() ? localReadingStatus() : "已打开原文";
   refreshStats();
   state.summary = null;
   state.annots = {};
@@ -988,15 +1039,11 @@ async function renderPdf(url, npages, parseMs, t1, autoRun) {
   if (lg) { lg.style.display = "none"; lg.innerHTML = ""; }
   state.annoTotal = 0; state.annoDone = 0; state.annoFail = 0;  state.notes = []; state.asks = [];
   renderAsks();
-  state.annoToken += 1;
+  $("#askgo").disabled = false; $("#sum").disabled = false;
   $("#sumcard").innerHTML = "";
   const rc = document.querySelector("#reprocard");
   if (rc) rc.innerHTML = "";
-  renderRoute();          // 换论文了，路线先清空（批注回来会自己长出来）
-  if (autoRun) {
-    summarize();     // 跳 1 在后台跑，不挡阅读
-    annotateAll();   // 跳 2 并行跑，逐段把批注填进去
-  }
+  renderRoute();
 }
 
 async function paintPages() {
@@ -1007,12 +1054,12 @@ async function paintPages() {
   const selectionCopy = selection?.cloneNode(false);
   pagesEl.innerHTML = "";
   state.drawn = new Set();
-  pageBands = {};          // 换论文了，重新量每页的版心左边缘
+  pageBands = {};
   const doc = state.doc;
   const n = doc.numPages;
   const first = state.sizes["1"] || [612, 792];
 
-  // 先按尺寸把每页占位框搭好（不渲染），滚到附近才画——77 页的论文也能秒开
+  // Create sized page placeholders upfront; IntersectionObserver renders pages lazily near the viewport.
   for (let pno = 1; pno <= n; pno++) {
     const size = state.sizes[String(pno)] || first;
     const wrap = document.createElement("div");
@@ -1027,7 +1074,7 @@ async function paintPages() {
   if (!state.obs) {
     state.obs = new IntersectionObserver((entries) => {
       entries.forEach((en) => {
-        if (en.isIntersecting) drawPage(Number(en.target.dataset.page));
+        if (en.isIntersecting && en.target.isConnected) drawPage(Number(en.target.dataset.page));
       });
     }, { root: $("#scroll"), rootMargin: "800px 0px" });
   }
@@ -1037,7 +1084,6 @@ async function paintPages() {
   updatePageMeter();
 }
 
-/* ---------- 页码显示框：滚动时跟着变，输入页码回车直接跳 ---------- */
 let meterTick = false;
 function setPageTotal(n) {
   const t = $("#ptot");
@@ -1046,6 +1092,18 @@ function setPageTotal(n) {
 // Advance once the next page's first two text lines enter the viewport.
 function currentReadingPage() {
   const viewport = $("#scroll").getBoundingClientRect();
+  // The parser replaces the paragraph array on open. Index text starts once,
+  // instead of rescanning every paragraph on each scroll frame.
+  if (textStartsFor !== state.paras) {
+    textStartsFor = state.paras;
+    firstTextByPage.clear();
+    for (const para of state.paras) {
+      for (const region of para.rects || []) {
+        const p = Number(region.page);
+        firstTextByPage.set(p, Math.min(firstTextByPage.get(p) ?? Infinity, region.bbox[1]));
+      }
+    }
+  }
   let page = 0;
   for (const el of pagesEl.querySelectorAll(".page")) {
     const rect = el.getBoundingClientRect();
@@ -1053,39 +1111,58 @@ function currentReadingPage() {
     if (rect.top >= viewport.bottom) break;
     const number = Number(el.dataset.page);
     if (!page) page = number;
-    let firstTextY = Infinity;
-    for (const para of state.paras) {
-      for (const region of para.rects || []) {
-        if (Number(region.page) === number) firstTextY = Math.min(firstTextY, region.bbox[1]);
-      }
-    }
+    const firstTextY = firstTextByPage.get(number);
     const size = state.sizes[String(number)];
     const textTop = Number.isFinite(firstTextY) && size ? firstTextY / size[1] * rect.height : 0;
     if (rect.top + textTop + 24 <= viewport.bottom) page = number;
   }
   return page;
 }
+let textStartsFor;
+const firstTextByPage = new Map();
 function updatePageMeter() {
   const inp = $("#pnum");
   const page = currentReadingPage();
   if (!inp || !page) return;
   inp.dataset.page = page;
   if (document.activeElement !== inp) inp.value = page;
+  globalThis.BookMode?.pageChanged?.(page);
 }
-function gotoPage(pno) {
+function gotoPage(pno, offset = 0) {
+  if (typeof dismissReadingResume === 'function') dismissReadingResume();
   const n = state.doc ? state.doc.numPages : 0;
   const p = Math.max(1, Math.min(n || 1, parseInt(pno, 10) || 1));
   const el = pagesEl.querySelector('.page[data-page="' + p + '"]');
-  if (el) el.scrollIntoView({ block: "start" });
+  if (el) {
+    el.scrollIntoView({block:"start",behavior:"instant"});
+    if (offset) {
+      const scroller = $("#scroll");
+      scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top -
+        scroller.clientTop + el.clientHeight * Math.max(0,Math.min(1,offset));
+    }
+    void drawPage(p);
+  }
   const inp = $("#pnum");
   if (inp) inp.value = p;
 }
 
 async function drawPage(pno) {
   if (!state.doc || state.drawn.has(pno)) return;
-  state.drawn.add(pno);
   const wrap = pagesEl.querySelector('.page[data-page="' + pno + '"]');
   if (!wrap) return;
+  // A zoom creates new wrappers. Never let an old task complete the new page.
+  if (pageRenders.has(wrap)) return pageRenders.get(wrap);
+  const task = renderPageContents(pno, wrap).catch(error => {
+    if (!wrap.isConnected) return;
+    wrap.querySelectorAll('canvas,.hit').forEach(el=>el.remove());
+    console.warn('页面绘制失败',pno,error);
+    warnBar('第 '+pno+' 页绘制失败，请重新跳转到本页重试。');
+  }).finally(()=>pageRenders.delete(wrap));
+  pageRenders.set(wrap, task);
+  return task;
+}
+const pageRenders = new WeakMap();
+async function renderPageContents(pno, wrap) {
   const size = state.sizes[String(pno)] || state.sizes["1"] || [612, 792];
 
   const doc = state.doc;
@@ -1117,17 +1194,26 @@ async function drawPage(pno) {
     });
   });
   paintFigureRecordTargets(wrap, pno);
+  if (state.pageIndex && typeof requestPageTargets==='function') requestPageTargets(wrap,pno);
   paintReadAlongLinks();
-  paintMarks();          // 页面一渲染出来就把页边色条补上（批注可能比页面先到）
+  paintMarks();
+  state.drawn.add(pno);
 }
 
-/* ---------- 点段落 ---------- */
 const KIND_CN = { body: "正文", heading: "小标题", caption: "图注 / 表注", title: "标题", code: "代码" };
-const DEBUG = /[?&]debug=1\b/.test(location.search);   // 锚点 JSON 只在 ?debug=1 时露出来
+const DEBUG = /[?&]debug=1\b/.test(location.search);
 
-function select(i) {
+function select(i, background = false) {
   if (!state.paras[i] || state.paras[i].selectable === false) return;
-  showTab("para");
+  if (!background) state.pendingParagraphJump = null;
+  rememberNoteDraft();
+  const previousEditor = noteEditor;
+  const hadFocus = previousEditor && document.activeElement === previousEditor.box;
+  const cursor = hadFocus ? [previousEditor.box.selectionStart, previousEditor.box.selectionEnd] : null;
+  if (!background && (typeof readerLayout==='undefined'||readerLayout.visible('para'))) {
+    showTab("para");
+    if (typeof narrowReader !== "undefined" && narrowReader.matches && $("#panel").hidden) setSidebarCollapsed(false);
+  }
   if (state.sel >= 0) {
     document.querySelectorAll(`.hit[data-i="${state.sel}"]`).forEach((el) => el.classList.remove("on"));
   }
@@ -1136,7 +1222,6 @@ function select(i) {
 
   const p = state.paras[i];
   const panel = $("#pbody");
-  // 念的顺序 = 批注（click 后立刻可见，不必滚）→ 本段主张 → 我的批注 → 原文（折叠，没批注时默认展开）
   const annHTML = renderAnnots(i);
   const claimHTML = renderAnnotations(i);
   const hasNote = !!(state.annots[i] ||
@@ -1145,8 +1230,8 @@ function select(i) {
     <div class="row">
       <span class="tag k-${p.kind}">${KIND_CN[p.kind] || p.kind}</span>
       <span class="tag">第 ${p.page} 页</span>
-      <span class="tag">${p.chars} 字符</span>
-      <span class="tag">${p.rects.length} 个热区</span>
+      ${DEBUG ? `<span class="tag">${p.chars} 字符 · ${p.rects.length} 个热区</span>` : ""}
+      <button id="ask-paragraph">针对本段追问</button>
     </div>
     <div id="figure-links"></div>
     <div id="annslot">${annHTML}</div>
@@ -1159,47 +1244,67 @@ function select(i) {
     </details>
     ${DEBUG ? `<p class="hint" style="margin:12px 0 4px">锚点（调试用）</p><pre class="anchor">${JSON.stringify(p.anchor, null, 2)}</pre>` : ""}`;
 
+  const askParagraph = panel.querySelector("#ask-paragraph");
+  if (askParagraph) askParagraph.onclick = () => { showTab("ask"); $("#askq").focus(); };
   renderFigureLinks(i);
   renderReadAlongLinks(i);
   renderLayeredExplanation(i);
+  if (typeof renderInlineMath==='function') {
+    renderInlineMath($('#annslot'));
+    panel.querySelectorAll('.notecard span, .annrow').forEach(renderInlineMath);
+  }
+  const draftBox = panel.querySelector("#notetext");
+  const editor = { key: paragraphDraftKey(i), path: state.path, token: state.annoToken, box: draftBox };
+  noteEditor = editor;
+  if (draftBox) {
+    draftBox.value = noteDrafts.get(editor.key) || '';
+    if (typeof bindPersistentDraft === 'function') bindPersistentDraft(editor,i);
+    draftBox.addEventListener('input', () => noteDrafts.set(editor.key, draftBox.value));
+    if (hadFocus && previousEditor.key === editor.key) {
+      draftBox.focus(); draftBox.setSelectionRange(...cursor);
+    }
+  }
   const addBtn = panel.querySelector("#noteadd");
   if (addBtn) {
     addBtn.addEventListener("click", async () => {
-      const box = panel.querySelector("#notetext");
-      const text = (box.value || "").trim();
+      if (noteEditor !== editor || !currentSession(editor.path, editor.token) || state.sel !== i) return;
+      const box = editor.box;
+      const submitted = box.value;
+      const text = submitted.trim();
       if (!text || addBtn.disabled) return;
       const path = state.path, notes = state.notes;
       addBtn.disabled = true;
       const note = { id: crypto.randomUUID(), idx: i, text, ts: Math.floor(Date.now() / 1000) };
+      const source = state.paras?.[i];
+      if (source) note.source = {idx:i, page:source.page, text:source.text, parse_version:state.parseVersion};
       try {
         const result = await saveStore({ note }, path);
-        if (!result || state.path !== path || state.notes !== notes) return;
+        if (!result || !currentSession(path, editor.token) || state.notes !== notes) return;
         notes.push(note);
-        if (state.sel === i) {
-          const draft = box.value.trim() === text ? "" : box.value;
-          select(i);
-          const again = panel.querySelector("#notetext");
-          if (again) {
-            again.value = draft;
-            again.focus();
-          }
-        }
+        if (typeof finishPersistentDraft === 'function') finishPersistentDraft(editor,submitted);
+        if (noteDrafts.get(editor.key) === submitted) noteDrafts.delete(editor.key);
+        if (noteEditor?.key === editor.key && noteEditor.box.value === submitted) noteEditor.box.value = '';
+        if (state.sel === i) select(i, true);
       } finally {
         addBtn.disabled = false;
       }
     });
   }
-  panel.querySelectorAll(".notedel").forEach((b) => {
+  if (typeof renderInlineUndo === 'function') renderInlineUndo(panel.querySelector('.notes'),i);
+  panel.querySelectorAll(".notedel").forEach((b,slot) => {
     b.addEventListener("click", async () => {
-      if (b.disabled) return;
+      if (b.disabled || noteEditor !== editor || !currentSession(editor.path, editor.token) || state.sel !== i) return;
       const nid = b.dataset.id, path = state.path, notes = state.notes;
       b.disabled = true;
       try {
         const result = await saveStore({ del_note: nid }, path);
-        if (!result || state.path !== path || state.notes !== notes) return;
+        if (!result || !currentSession(path, editor.token) || state.notes !== notes) return;
         const index = notes.findIndex((n) => n.id === nid);
-        if (index >= 0) notes.splice(index, 1);
-        if (state.sel === i) select(i);
+        if (index >= 0) {
+          const removed=notes.splice(index,1)[0];
+          if (typeof offerUndo === 'function') offerUndo('note',removed,index,i,slot);
+        }
+        if (state.sel === i) select(i, true);
       } finally {
         b.disabled = false;
       }
@@ -1207,31 +1312,33 @@ function select(i) {
   });
 }
 
-/* 我自己的批注：按段存、按段落显示，可以删 */
 function renderNotes(i) {
-  const mine = (state.notes || []).filter((n) => Number(n.idx) === i);
+  const mine = (state.notes || []).filter((n) => n.anchor_status !== "unresolved" && n.idx != null && (Number(n.idx) === i || n.anchor_indices?.includes(i)));
   const rows = mine.map((n) => `
     <div class="notecard">
       <span>${escapeHtml(n.text)}</span>
-      <button class="notedel" data-id="${escapeHtml(n.id)}" title="删除这条批注">删</button>
+      <button class="noteedit" data-id="${escapeHtml(n.id)}">编辑</button><button class="notedel" data-id="${escapeHtml(n.id)}" title="删除这条批注">删除</button>
     </div>`).join("");
   return `
     <div class="notes">
       <p class="hint" style="margin:10px 0 4px">我的批注${mine.length ? `（${mine.length} 条）` : ""}</p>
       ${rows}
       <textarea id="notetext" placeholder="写点自己的话：这里我没看懂 / 这和某某方法冲突 / 复现时要注意…（存在本地，不会上传）"></textarea>
-      <div><button id="noteadd" class="noteadd">保存批注</button></div>
+      <div><button id="noteadd" class="noteadd">保存批注</button> <small id="draft-state" role="status"></small></div>
     </div>`;
 }
 
-/* 跳到某一段：那一页可能还没画（懒渲染），先滚过去把它画出来再高亮 */
 async function revealPara(i) {
+  if (typeof dismissReadingResume === 'function') dismissReadingResume();
+  const path = state.path, token = state.annoToken;
   const p = state.paras[i];
   if (!p || p.selectable === false) return;
+  const request = state.pendingParagraphJump = Symbol();
   const pno = (p.rects && p.rects[0] && p.rects[0].page) || p.page;
   const wrap = pagesEl.querySelector('.page[data-page="' + pno + '"]');
   if (wrap) wrap.scrollIntoView({ block: "start", behavior: "auto" });
   await drawPage(pno);
+  if (!currentSession(path, token) || state.pendingParagraphJump !== request) return;
   select(i);
   const el = document.querySelector(`.hit[data-i="${i}"]`);
   if (el) el.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -1242,18 +1349,20 @@ function formatMathText(text) {
 }
 
 function escapeHtml(s) {
-  // 兜底：历史缓存里有个别字段被写成了对象/数字，直接 .replace 会炸掉整页渲染。
+  // Coerce non-string values from legacy caches before escaping.
   const str = (s == null) ? "" : (typeof s === "string" ? s : String(s));
   return str.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
-/* ---------- 右侧标签页 ---------- */
-const PANE_OF = { sum: "sumpane", route: "routepane", para: "parapane", ask: "askbox", zh: "zhipane", figure: "figurepane" };
+const PANE_OF = { sum: "sumpane", route: "routepane", para: "parapane", ask: "askbox", notes: "notespane", figure: "figurepane" };
 
 function showTab(name) {
   if (!PANE_OF[name]) return;
+  if (typeof readerLayout!=='undefined') return readerLayout.show(name);
+  if (name === "notes") renderNotebook();
+  if (name === "ask") updateAskScope();
   document.querySelectorAll("#tabs .tab").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
-  ["sumpane", "routepane", "parapane", "askbox", "zhipane", "figurepane"].forEach((id) => {
+  Object.values(PANE_OF).forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.classList.toggle("on", id === PANE_OF[name]);
   });
@@ -1265,7 +1374,6 @@ function bindTabs() {
   );
 }
 
-/* ---------- 术语抽屉 ---------- */
 function renderTerms(glossary) {
   const box = $("#terms");
   if (!glossary || !glossary.length) { box.classList.remove("has"); return; }
@@ -1297,10 +1405,9 @@ function findTermParagraph(term) {
   return -1;
 }
 
-/* ---------- 追问 ---------- */
 async function askQuestion() {
   const q = ($('#askq').value || '').trim();
-  if (!q) return;
+  if (!q || !state.paras.length || $("#askgo").disabled) return;
   const path=state.path, token=state.annoToken, idx=state.sel>=0 ? state.sel : null;
   const pending={id:'pending-'+Date.now(),q,idx,ts:Math.floor(Date.now()/1000),pending:true,local:true};
   state.asks=state.asks || [];state.asks.unshift(pending);
@@ -1323,7 +1430,7 @@ async function askQuestion() {
     if (path!==state.path || token!==state.annoToken) return;
     pending.pending=false;pending.error=String(error.message || error);
     renderAsks(pending.id);
-  } finally {$('#askgo').disabled=false;}
+  } finally {if (currentSession(path, token)) $('#askgo').disabled=false;}
 }
 
 function bindCites(rootEl) {
@@ -1332,7 +1439,6 @@ function bindCites(rootEl) {
   );
 }
 
-/* 追问记录：本地书库里存着，点一条就能回看当时的回答 */
 function createRecordDeleteButton(label, remove) {
   const button = document.createElement('button');
   button.type = 'button'; button.className = 'record-delete';
@@ -1385,7 +1491,10 @@ function renderAsks(openId = null) {
       if (it.pending || it.error) {
         const message=document.createElement('p');message.className=it.error ? 'err' : 'hint';
         message.setAttribute('role','status');message.textContent=it.error || '正在阅读并核对原文…';answer.appendChild(message);
-      } else renderAskAnswer(answer,it);
+      } else {
+        renderAskAnswer(answer,it);
+        if (typeof addClipButton === 'function') addClipButton(answer,it.q,it.a,it.sources?.[0]);
+      }
     };
     drawer.addEventListener('toggle',renderContent);
     box.appendChild(drawer);
@@ -1393,11 +1502,10 @@ function renderAsks(openId = null) {
   }
 }
 
-/* ---------- 第二跳：逐段批注 ---------- */
 function renderAnnots(i) {
   const a = state.annots[i];
   if (!a) {
-    if (state.annoTotal && state.annoDone + state.annoFail < state.annoTotal) {
+    if (!readingByRegion() && state.annoTotal && state.annoDone + state.annoFail < state.annoTotal) {
       return '<div class="todo">这一段的批注还在排队…</div>';
     }
     return "";
@@ -1418,7 +1526,6 @@ function renderAnnots(i) {
 }
 
 function markAnnotated() {
-  // 正文本身仍是「悬浮/点选整段变黄」，角色只在页边空白里画一条 3px 色条
   document.querySelectorAll(".hit").forEach((el) => {
     if (state.annots[el.dataset.i]) el.dataset.anno = "1";
   });
@@ -1426,19 +1533,12 @@ function markAnnotated() {
   renderRoute();
 }
 
-/* 页边色条
-   位置按段落的 rect 换算（bbox 是 PDF 点坐标，除以页面尺寸得到百分比，所以缩放都跟着走）。
-   三个坑：
-   1) 首字下沉（science 那篇第一段）会让段落的第一个 rect 从下沉字右边开始，色条就会卡在
-      下沉字和正文之间 → 把贴得离版心左边缘很近的 rect（≤46pt）对齐回该页最左的版心边缘。
-   2) 一段跨栏/跨页时 rect 不在同一栏 → 按「栏」切块（左边缘相同才算同一块），每栏一条色条。
-   3) 相邻两段的 bbox 在 PDF 里可能真的纵向重叠几 pt → 在重叠区中点切开，避免异色叠在一起。
-*/
-let pageBands = {};   // 页号 -> [{x, n}] 该页所有「栏左边缘」候选（按出现次数降序）；换论文时清空
+/* Margin role bars in PDF coordinates: snap indents to column edge, split cross-column runs, and bisect vertical overlaps. */
+let pageBands = {}; // pno -> [{x, n}] sorted descending by count
 
 function pageEdges(pno) {
   if (pageBands[pno]) return pageBands[pno];
-  const buckets = new Map();   // 取整到 4pt 的左边缘 -> {sum, n}
+  const buckets = new Map();
   state.paras.filter(p => p.selectable !== false).forEach((p) => p.rects.forEach((r) => {
     if (r.page !== pno) return;
     const k = Math.round(r.bbox[0] / 4) * 4;
@@ -1447,27 +1547,23 @@ function pageEdges(pno) {
     b.n += 1;
     buckets.set(k, b);
   }));
-  // x 用该簇的真实平均值（不是取整后的桶），这样同一栏的色条才落在同一像素上
+  // Use cluster mean x so marks in the same column align to the same pixel.
   pageBands[pno] = [...buckets.values()]
     .sort((a, b) => b.n - a.n)
     .map((b) => ({ x: b.sum / b.n, n: b.n }));
   return pageBands[pno];
 }
 
-/* 段落的左边缘 → 它所在栏的边缘。
-   一个页面上每栏的边缘会出现很多次（每段一次），所以按出现次数找出「栏边缘候选」，
-   再把段落吸到最近的候选上：首字下沉（science 段 2 的 61.9 vs 栏边 36）、
-   首行缩进、以及加粗引导词让首行 rect 偏右（resnet 段 64 的 320.8 vs 栏边 308.9）都会因此对齐。
-   只往左吸（色条不能跑到正文内侧），最大 30pt。 */
+/* Snap indented/drop-cap left edges leftward (max 30pt) to the nearest column-edge candidate. */
 function snapX(pno, x) {
   const all = pageEdges(pno);
   if (!all.length) return x;
   let best = null;
   all.forEach(({ x: ex, n }) => {
     const d = ex - x;
-    if (d > -3 && d < 3) return;                 // 跳过段落自己那个桶，否则它总把自己吸住
-    if (d > 0.5 || -d > 30) return;              // 只允许往左、最多 30pt
-    const score = -d - n * 0.5;                  // 距离优先，常见边缘略微加分
+    if (d > -3 && d < 3) return; // Skip the paragraph's own bucket.
+    if (d > 0.5 || -d > 30) return; // Snap left only, up to 30pt.
+    const score = -d - n * 0.5;
     if (!best || score < best.score) best = { ex, score };
   });
   return best ? best.ex : x;
@@ -1475,11 +1571,10 @@ function snapX(pno, x) {
 
 function paintMarks() {
   document.querySelectorAll(".mark").forEach((el) => el.remove());
-  // 色条要落在段落左侧的页边空白里；页边宽度随缩放变，所以要按 zoom 换算间距
   const gap = Math.round(4 + 4 * (state.zoom || 1));
-  const byPage = {};   // 页号 -> { wrap, size, runs:[{x, top, bottom, i, role}] }
+  const byPage = {};
 
-  // 第一遍：按「段落 → 页 → 栏内区块」算出要画的位置，先不落 DOM —— 同一页要先把各段放一起排
+  // Pass 1: group paragraph rects into column runs per page before DOM insertion.
   Object.keys(state.annots).forEach((key) => {
     const i = Number(key);
     const a = state.annots[i];
@@ -1490,14 +1585,12 @@ function paintMarks() {
     Object.keys(perPage).forEach((pk) => {
       const pno = Number(pk);
       const wrap = pagesEl.querySelector(`.page[data-page="${pno}"]`);
-      if (!wrap || !wrap.querySelector(".hit")) return;      // 这一页还没画出来
+      if (!wrap || !wrap.querySelector(".hit")) return;
       const size = state.sizes[String(pno)] || state.sizes["1"] || [612, 792];
       const boxes = perPage[pk].slice().sort((x, y) => (x[1] - y[1]) || (x[0] - y[0]));
       const runs = [];
-      // 同一栏里的 rect 合成一段：判据是「左边缘相同」，不是「纵向相连」。
-      // 段内行距不匀、夹着公式或图注时纵向会有空档，按空隙切块就会让那几行文字旁边没有色条。
+      // Merge rects by shared left edge rather than vertical contiguity so inline equations do not split the bar.
       boxes.forEach((b) => {
-        // 首字下沉 / 首行缩进 / 加粗引导词 → 回到所在栏的左边缘
         const x = snapX(pno, b[0]);
         const hitRun = runs.find((r) => Math.abs(r.x - x) <= 8 && b[1] >= r.top - 2);
         if (hitRun) {
@@ -1512,11 +1605,10 @@ function paintMarks() {
     });
   });
 
-  // 第二遍：同一栏里两段 bbox 纵向真的重叠时（PDF 里存在，如 resnet 第 7 页段 75 与 76 叠了 5pt），
-  // 在重叠区中点切一刀，让两种颜色上下相接，而不是两条不同颜色的线叠在一起
+  // Pass 2: bisect vertically overlapping runs in the same column so adjacent marks do not stack.
   Object.keys(byPage).forEach((pk) => {
     const { runs } = byPage[pk];
-    const cols = new Map();   // 左边缘（取整到 4pt）-> 该栏的色条
+    const cols = new Map();
     runs.forEach((r) => {
       const k = Math.round(r.x / 4);
       if (!cols.has(k)) cols.set(k, []);
@@ -1527,16 +1619,16 @@ function paintMarks() {
       for (let n = 0; n + 1 < list.length; n++) {
         const cur = list[n];
         const nxt = list[n + 1];
-        if (nxt.top >= cur.bottom - 0.5) continue;          // 不重叠
+        if (nxt.top >= cur.bottom - 0.5) continue;
         const cut = (nxt.top + cur.bottom) / 2;
-        if (cut <= cur.top + 1 || cut >= nxt.bottom - 1) continue;   // 极端嵌套，放弃裁决，保持原样
+        if (cut <= cur.top + 1 || cut >= nxt.bottom - 1) continue; // Skip deeply nested overlaps.
         cur.bottom = cut;
         nxt.top = cut;
       }
     });
   });
 
-  // 第三遍：落 DOM
+  // Pass 3: render marks.
   Object.keys(byPage).forEach((pk) => {
     const { wrap, size, runs } = byPage[pk];
     runs.forEach((r) => {
@@ -1551,7 +1643,6 @@ function paintMarks() {
   });
 }
 
-/* 悬停预览：鼠标扫过已批注的段落，光标旁浮出「角色 + 一句话」，不用点击 */
 const tipEl = $("#ztip");
 let tipTimer = 0;
 function tipPlace(ev) {
@@ -1594,7 +1685,6 @@ function tipPlace(ev) {
 
 const ROLE_ORDER = ["背景", "缺口", "方法", "证据", "局限"];
 
-/* 图例：有批注了才显示，让「全篇已标注」这件事 10 秒内可见 */
 function renderLegend() {
   const el = document.querySelector("#legend");
   if (!el) return;
@@ -1612,8 +1702,7 @@ function renderLegend() {
   });
 }
 
-/* ---------- 路线：按文本顺序把全文串成一条时间线 ---------- */
-let routeFilter = "";   // "" = 全部；否则只看某个角色
+let routeFilter = "";
 
 function routeSections() {
   const claimIdx = new Set(((state.summary && state.summary.claims) || []).map((c) => Number(c.idx)));
@@ -1622,12 +1711,12 @@ function routeSections() {
   secs.push(cur);
   state.paras.forEach((p, i) => {
     if (!p || p.selectable === false || p.kind === "title") return;
-    if (p.kind === "heading") {                       // 章节标题 → 新分组
+    if (p.kind === "heading") {
       cur = { title: (p.text || "").trim() || "（无标题）", items: [] };
       secs.push(cur);
       return;
     }
-    if (p.kind !== "body") return;                    // 图注/公式先不进路线，别打断阅读节奏
+    if (p.kind !== "body") return;
     const a = state.annots[i] || null;
     cur.items.push({
       i,
@@ -1641,21 +1730,29 @@ function routeSections() {
 }
 
 function renderRoute() {
+  if (BookMode.active()) return;
   renderTaskGuide();
   renderLegend();
   const box = document.querySelector("#rbody");
   if (!box) return;
+  const folded = new Set();
+  if (box.dataset.session === String(state.annoToken)) {
+    box.querySelectorAll(".rsec").forEach((section,i)=>{
+      if (section.classList.contains("folded")) folded.add(i);
+    });
+  }
+  box.dataset.session = String(state.annoToken);
   const secs = routeSections();
   const total = secs.reduce((k, s) => k + s.items.length, 0);
   const nrt = document.querySelector("#nrt");
-  if (nrt) nrt.textContent = total ? String(total) : "";
+  if (nrt) nrt.textContent = total ? ' · '+total : "";
   $("#route-total").textContent = total ? `（${total} 段）` : "";
   if (!total) {
     box.innerHTML = '<p class="hint" style="padding:8px 2px">还没有逐段批注。等「本段」里的批注跑完，这条路会自动出现。</p>';
     return;
   }
 
-  const body = secs.map((s) => {
+  const body = secs.map((s,sectionIndex) => {
     const items = s.items.map((it) => {
       const dim = routeFilter && it.role !== routeFilter;
       const cls = ["rnode", it.role ? "r-" + it.role : "norole", dim ? "dim" : "", state.sel === it.i ? "cur" : ""]
@@ -1663,7 +1760,8 @@ function renderRoute() {
       const role = it.role
         ? `<span class="rrole">${it.role}</span>`
         : `<span class="rrole">未标注</span>`;
-      const one = it.one ? escapeHtml(it.one) : "（这一段没有一句话概要）";
+      const fallback = state.paras[it.i].text || "";
+      const one = escapeHtml(it.one || fallback.slice(0,100)+(fallback.length>100 ? "…" : ""));
       return `<div class="${cls}" data-i="${it.i}" data-role="${it.role}">
         <span class="rdot"></span>
         <div class="rcard">
@@ -1676,17 +1774,15 @@ function renderRoute() {
     const p0 = pages.length ? Math.min(...pages) : 1;
     const p1 = pages.length ? Math.max(...pages) : 1;
     const where = p1 > p0 ? `p.${p0}–${p1}` : `p.${p0}`;
-    return `<div class="rsec"><div class="rsh"><b>${escapeHtml(s.title)}</b><span class="rn">${where} · ${s.items.length} 段</span></div>${items}</div>`;
+    return `<div class="rsec${folded.has(sectionIndex) ? ' folded' : ''}"><div class="rsh"><b>${escapeHtml(s.title)}</b><span class="rn">${where} · ${s.items.length} 段</span></div>${items}</div>`;
   }).join("");
 
   box.innerHTML = body;
 
-  // 章节标题可折叠（61 段的路线全展开太长，想跳到某章就先折起来看骨架）
   box.querySelectorAll(".rsec > .rsh").forEach((h) => {
     h.addEventListener("click", () => h.parentElement.classList.toggle("folded"));
   });
 
-  // 点一行：定位原文，并由「本段」展示该段详情。
   box.querySelectorAll(".rnode").forEach((el) => {
     el.addEventListener("click", () => {
       box.querySelectorAll(".rnode").forEach((x) => x.classList.toggle("cur", x === el));
@@ -1708,19 +1804,18 @@ function annoLine() {
       : `逐段批注完成：<b class="num">${state.annoDone}</b> 段`;
 }
 
-async function annotateAll() {
+async function annotateAll(force = false) {
+  if (readingByRegion()) return;
+  const path = state.path;
   const token = state.annoToken;
   const list = [];
   state.paras.forEach((p, i) => {
-    // 只要是有正文的段就标 —— 短段（被图表/换页切开的半句）也有角色，
-    // 漏标就会在页边上留一段没有色条的空白，读者会以为是 bug。
     if (p.selectable !== false && p.kind === "body" && p.chars >= 40) list.push(i);
   });
-  const all = list.slice(0, 400);          // 上限只是防跑飞：正常论文 100–200 段
+  const all = list.slice(0, 400);
   if (!all.length) return;
-  // 已经批注过的段不再问模型：书库里存着上一轮的批注，只补缺的那些。
-  // （以前只在「一条批注都没有」时才跑，部分批次失败的论文就永远留着没有色条的缺口）
-  const idxs = all.filter((i) => !state.annots[i]);
+  // Backfill only unannotated paragraphs when not forcing a rerun.
+  const idxs = force ? all : all.filter((i) => !state.annots[i]);
   state.annoTotal = all.length;
   state.annoDone = all.length - idxs.length;
   state.annoFail = 0;
@@ -1732,49 +1827,59 @@ async function annotateAll() {
 
   const worker = async () => {
     while (batches.length) {
-      if (token !== state.annoToken) return;       // 换论文了，停
+      if (token !== state.annoToken || readingByRegion()) return;
       const batch = batches.shift();
       let data = null;
-      for (let attempt = 0; attempt < 2 && !data; attempt++) {   // 接口偶发断流：重试一次
+      for (let attempt = 0; attempt < 2 && !data; attempt++) {
+        if (!currentSession(path, token) || readingByRegion()) return;
         try {
           const res = await fetch("/api/annotate", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ path: $("#pick").value, batch }),
+            body: JSON.stringify({ path, batch }),
           });
           const d = await res.json();
-          if (d.error) throw new Error(d.error);
+          if (!currentSession(path, token)) return;
+          if (!res.ok || d.error) throw new Error(d.error);
           data = d;
         } catch (err) {
           if (attempt === 0) await new Promise((r) => setTimeout(r, 600));
         }
       }
+      if (!currentSession(path, token)) return;
       if (!data) {
         state.annoFail += batch.length;
       } else {
         const items = data.items || [];
         items.forEach((it) => { state.annots[it.idx] = it; });
         state.annoDone += items.length;
-        state.annoFail += batch.length - items.length;   // 模型漏返回的段算失败，下次打开再补
-        usageAdd(data.meta);     // 每批 4 段：成本和 tokens 累加进页脚
-        if (token === state.annoToken) saveStore({ annots: items, usage: state.usage });
+        state.annoFail += batch.length - items.length;
+        usageAdd(data.meta);
+        if (token === state.annoToken) saveStore({ annots: items, usage: state.usage }, path);
       }
       if (token !== state.annoToken) return;
       markAnnotated();
       annoLine();
       renderLegend();
       const slot = document.querySelector("#annslot");
-      if (slot && state.sel >= 0) slot.innerHTML = renderAnnots(state.sel);
+      if (slot && state.sel >= 0) {
+        slot.innerHTML = renderAnnots(state.sel);
+        if (typeof renderInlineMath==='function') renderInlineMath(slot);
+      }
     }
   };
-  await Promise.all([worker(), worker()]);
+  state.annoRunningToken = token;
+  try {
+    await Promise.all([worker(), worker()]);
+  } finally {
+    if (state.annoRunningToken === token) state.annoRunningToken = null;
+  }
 }
 
-/* ---------- 第一跳：结构化摘要 ---------- */
 function renderAnnotations(i) {
   const mine = ((state.summary && state.summary.claims) || []).filter((c) => c.idx === i);
   if (!mine.length) {
-    if (state.annots[i]) return "";   // 已经有逐段批注了，就不再提示"没标主张"
+    if (state.annots[i]) return "";
     return "";
   }
   const rows = mine
@@ -1784,14 +1889,14 @@ function renderAnnotations(i) {
 }
 
 async function summarize() {
-  const path = $("#pick").value;
+  if (readingByRegion()) return;
+  const path = state.path, token = state.annoToken;
   if (!path) return;
-  const rerun = !!state.summary;   // 重跑摘要时术语表会变，知乎那几张卡要跟着重搜
+  const rerun = !!state.summary;
   if (!state.paras || !state.paras.length) {
     warnBar("先点左上角「解析」，有段落之后才能读摘要。");
     return;
   }
-  showTab("sum");            // 关键：不切页的话，在「本段」页点它看不出任何变化
   const card = $("#sumcard");
   const t0 = performance.now();
   card.innerHTML =
@@ -1801,13 +1906,13 @@ async function summarize() {
     '<p class="hint wait"><span class="lbl">已等</span><b id="sump" class="num">0</b><span class="unit">秒</span></p>' +
     '<p class="hint" id="sumphase">正在生成并对照原文核查，长论文可能需要更久…</p>';
   const tick = setInterval(() => {
+    if (!currentSession(path, token)) return;
     const el = card.querySelector("#sump");
     if (!el) return;
     const secs = Math.round((performance.now() - t0) / 1000);
     el.textContent = secs;
     const phase = card.querySelector("#sumphase");
     if (phase) {
-      // 只改下面这一行，数字槽宽度固定，整行不会左右跳
       if (secs >= 25) phase.textContent = "这篇较长，正在分块精读后汇总，约 1 分钟";
       else if (secs >= 8) phase.textContent = "正在汇总并核对原文…";
     }
@@ -1821,27 +1926,32 @@ async function summarize() {
     });
     const data = await res.json();
     clearInterval(tick);
-    if (data.error) {
-      card.innerHTML = '<div class="sumhead"><span class="badge no">失败</span></div><p class="err">' + escapeHtml(data.error) + "</p>";
-      return;
-    }
-    if (state.path !== path) return;   // 等结果时用户换论文了：别画到新论文上，也别存进新论文
+    if (!currentSession(path, token)) return;
+    if (data.error || !data.summary) throw new Error(data.error || '未返回摘要');
+    const previous = state.summary;
     state.summary = data.summary;
-    renderSummary(data.summary, data.meta);
-    // 顶栏只说一句「实时解析生成」；耗时/成本靠摘要卡与右上角的 tokens/成本行
-    if (!state.statsBase.startsWith("从本地书库恢复")) {
+    try { renderSummary(data.summary, data.meta); }
+    catch (err) { state.summary = previous; throw err; }
+    state.summaryMeta = data.meta;
+    if (!readingByRegion() && !state.statsBase.startsWith("从本地书库恢复")) {
       state.statsBase = "实时解析生成";
       refreshStats();
     }
-    usageAdd(data.meta);   // 页脚的成本/tokens 从这里开始累加
-    saveStore({ summary: data.summary, summary_meta: data.meta, usage: state.usage }, path);   // 落盘：下次打开不再花钱
-    if (rerun) zhihuFetch(true); else maybeZhihu();   // 摘要出炉就能挑术语了，不必等逐段批注
-    if (state.sel >= 0) select(state.sel);   // 已经选中某段时，把它的批注补上
+    usageAdd(data.meta);
+    saveStore({ summary: data.summary, summary_meta: data.meta, usage: state.usage }, path);
+    if (rerun) zhihuFetch(true); else maybeZhihu();
+    if (state.sel >= 0) select(state.sel, true);
   } catch (err) {
     clearInterval(tick);
-    card.innerHTML = '<p class="err">请求失败：' + escapeHtml(String(err)) + "</p>";
+    if (!currentSession(path, token)) return;
+    if (rerun && state.summary) {
+      renderSummary(state.summary, state.summaryMeta);
+      warnBar("摘要更新失败，已保留原摘要。" + String(err.message || err));
+    } else {
+      card.innerHTML = '<p class="err">请求失败：' + escapeHtml(String(err)) + "</p>";
+    }
   } finally {
-    $("#sum").disabled = false;
+    if (currentSession(path, token)) $("#sum").disabled = false;
   }
 }
 
@@ -1863,8 +1973,9 @@ function renderSummary(s, meta) {
 
   annoLine();
   bindCites($("#sumcard"));
+  if (typeof renderInlineMath==='function') renderInlineMath($("#sumcard"));
   renderTerms(s.glossary);
-  renderRoute();     // 主张（★）可能比批注晚到，路线重画一次
+  renderRoute();
   $("#sumcard").querySelectorAll(".claim").forEach((b) =>
     b.addEventListener("click", () => revealPara(Number(b.dataset.i)))
   );
@@ -1878,7 +1989,6 @@ function renderSummary(s, meta) {
   );
 }
 
-/* ---------- 第二条产品线：复现可行性体检 ---------- */
 function renderRepro(c, meta) {
   const card = $("#reprocard");
   if (!card || !c) return;
@@ -1947,13 +2057,11 @@ $('#repro-discipline').onchange = () => {
   if (state.path) saveStore({reading_discipline:$('#repro-discipline').value},state.path);
 };
 
-/* ---------- 知乎讨论卡：把本文的术语拿到知乎站内搜一遍 ---------- */
 const ZH_TYPE = { Answer: "回答", Article: "文章", Question: "问题", ZVideo: "视频" };
-let zhihuKey = "";          // 防止同一篇论文反复触发搜索（每次搜索都花额度）
+let zhihuKey = ""; // Guard against repeated automatic Zhihu searches for the same paper.
 
 function zhType(t) { return ZH_TYPE[t] || t || "内容"; }
 
-/* 知乎的标题统一带「 - 知乎」尾巴，卡片里已经标明来源了，去掉省地方 */
 function zhTitle(t) { return String(t || "").replace(/\s*-\s*知乎\s*$/, ""); }
 
 function zhQueryBlock(q) {
@@ -2000,8 +2108,10 @@ function renderZhihu(card) {
   if (!ok) {
     const cls = (st === "empty" || st === "nocontent") ? "zempty" : "badrow";
     let msg = escapeHtml(card.error || "知乎这会儿没给结果");
-    // 降级提示必须给出下一步能点的地方，而不是只报错（这里拼的是真链接，所以不能整段转义）
     body += `<div class="${cls}">${msg}</div>`;
+    if (["nokey", "auth"].includes(st) && !$("#setbtn").disabled && $("#setbtn").style.display !== "none") {
+      body += '<button id="zh-configure">配置知乎密钥</button>';
+    }
     body += (card.queries || []).map(zhQueryBlock).join("");
   } else {
     body += (card.queries || []).map(zhQueryBlock).join("");
@@ -2015,10 +2125,14 @@ function renderZhihu(card) {
 
   const again = el.querySelector("#zhre");
   if (again) again.addEventListener("click", () => zhihuFetch(true));
+  const configure = el.querySelector("#zh-configure");
+  if (configure) configure.onclick = () => openSettings(true);
 }
 
 async function zhihuFetch(refresh) {
-  const path = state.path || $("#pick").value;
+  if (readingByRegion()) return;
+  if(typeof readerLayout!=='undefined' && !readerLayout.zhihuEnabled())return;
+  const path = state.path, token = state.annoToken;
   const el = $("#zhihucard");
   if (!path || !el) return;
   const hint = $("#zhhint");
@@ -2032,14 +2146,16 @@ async function zhihuFetch(refresh) {
       body: JSON.stringify({
         path,
         refresh: !!refresh,
-        summary: state.summary,                       // 顺手带上内存里的最新摘要，
-        annots: Object.values(state.annots || {}),    // 免得跟落盘抢时序
+        summary: state.summary,
+        annots: Object.values(state.annots || {}),
       }),
     });
     const data = await res.json();
+    if (!currentSession(path, token)) return;
     if (data.error) throw new Error(data.error);
     renderZhihu(data.card);
   } catch (err) {
+    if (!currentSession(path, token)) return;
     el.innerHTML = `<div class="zh"><div class="rh"><b>知乎在讨论什么</b>` +
       `<button class="zre" id="zhre">重试</button></div>` +
       `<div class="badrow">请求失败：${escapeHtml(String(err.message || err))}</div></div>`;
@@ -2048,8 +2164,9 @@ async function zhihuFetch(refresh) {
   }
 }
 
-/* 同一篇只自动搜一次：换论文（run/restoreBundle）时会重置 zhihuKey */
 function maybeZhihu() {
+  if (readingByRegion()) return;
+  if(typeof readerLayout!=='undefined' && !readerLayout.zhihuEnabled())return;
   const path = state.path || $("#pick").value;
   if (!path || zhihuKey === path) return;
   zhihuKey = path;
@@ -2057,25 +2174,19 @@ function maybeZhihu() {
 }
 
 $("#sum").addEventListener("click", summarize);
-$("#forget").addEventListener("click", async () => {
-  const path = state.path || $("#pick").value;   // 曾经这里引用了已删除的全局 path，按钮点了没反应
-  if (!path) return;
-  if (!window.confirm("丢掉这篇的本地记录（含我的批注与追问记录）并全部重新生成？")) return;
-  try {
-    await fetch("/api/forget", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path }),
-    });
-  } catch (err) {
-    console.warn(err);
+async function regenerateAnalysis() {
+  if (readingByRegion()) return;
+  const path = state.path;
+  if (!path || !state.paras.length || path !== $("#pick").value) {
+    return warnBar("请先打开所选论文，再重算摘要与批注。");
   }
-  state.notes = []; state.asks = []; state.annots = {}; state.summary = null;
-  zhihuKey = "";                      // 重新生成后摘要/术语都变了，知乎卡要重新搜
-  const zc = $("#zhihucard");
-  if (zc) zc.innerHTML = "";
-  await run();
-});
+  if ($("#sum").disabled || state.annoRunningToken === state.annoToken) {
+    return warnBar("当前论文仍在生成摘要或批注，请等待完成。");
+  }
+  if (!window.confirm(`重算《${path.split("/").pop()}》的摘要和逐段模型批注？将调用模型并按成功结果逐项更新。保留个人批注、书签、追问和图表记录。`)) return;
+  await Promise.all([summarize(), annotateAll(true)]);
+}
+$("#forget").addEventListener("click", regenerateAnalysis);
 bindTabs();
 $("#askgo").addEventListener("click", askQuestion);
 $("#askq").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) askQuestion(); });
@@ -2085,7 +2196,6 @@ pagesEl.addEventListener("click", (e) => {
   if (hit) select(Number(hit.dataset.i));
 });
 
-// 页码框：滚动时更新当前页，输入页码回车跳转
 $("#scroll").addEventListener("scroll", () => {
   if (meterTick) return;
   meterTick = true;
@@ -2096,7 +2206,6 @@ $("#pnum").addEventListener("keydown", (e) => {
 });
 $("#pnum").addEventListener("blur", () => updatePageMeter());
 
-/* ---------- 缩放 ---------- */
 function captureZoomAnchor(scroll, pages) {
   const viewport = scroll.getBoundingClientRect();
   const x = viewport.left + scroll.clientLeft + scroll.clientWidth / 2;
@@ -2132,6 +2241,7 @@ async function zoomBy(k) {
   if (revision !== zoomRevision || doc !== state.doc) return;
   if (anchor) restoreZoomAnchor(scroll, pagesEl.querySelector(`.page[data-page="${anchor.page}"]`), anchor);
   updatePageMeter();
+  if (typeof positionRegionToolbar === 'function') positionRegionToolbar();
 }
 
 $("#go").onclick = run;
@@ -2139,9 +2249,6 @@ $("#zin").onclick = () => zoomBy(1.15);
 $("#zout").onclick = () => zoomBy(1 / 1.15);
 window.addEventListener("resize", () => {});
 
-/* ---------- 模型设置（换厂商 / 换模型 / 换 key） ---------- */
-// 预设只填「地址 + 模型名」，key 要用户自己填（本地 Ollama 随便填个非空串）。
-// 模型名会随时间变，所以选完预设仍旧可以手改；填错按报错信息改回你账号里实际的模型名。
 const PRESETS = [
   { id: "deepseek-chat", name: "DeepSeek · deepseek-chat（默认）", base: "https://api.deepseek.com/v1", model: "deepseek-chat" },
   { id: "deepseek-flash", name: "DeepSeek · deepseek-flash（便宜）", base: "https://api.deepseek.com/v1", model: "deepseek-flash" },
@@ -2171,26 +2278,43 @@ function renderPresets(curBase, curModel) {
 
 function applyPreset(id) {
   const p = PRESETS.find((x) => x.id === id);
-  if (!p || id === "custom") return;              // 自定义：不动输入框，让用户自己写
+  if (!p || id === "custom") return;
   $("#setbase").value = p.base;
   $("#setmodel").value = p.model;
   if (id === "ollama") {
-    // 本地模型没有真 key，但我们代码要求非空。只给提示，不自动填 ——
-    // 自动填会在切回别的预设时留下一把假 key，很难察觉。
+    // Prompt instead of auto-filling a dummy key that could leak when switching presets.
     const k = $("#setkey");
     k.placeholder = "本地模型随便填，比如 ollama";
     $("#setstat").textContent = "本地 Ollama 不需要真 key，随便填一个非空字符串即可";
   }
 }
 
-async function openSettings() {
+function updateZhihuSettings(s) {
+  const source = s.zhihu_secret_source;
+  $("#zhihu-source").textContent = source === "settings" ? " · 已在本机保存" :
+    source === "env" ? " · 使用环境配置" : " · 未配置";
+  $("#zhihu-secret").value = "";
+  $("#zhihu-secret").disabled = false;
+  $("#zhihu-remove-row").hidden = source !== "settings";
+  $("#zhihu-remove").checked = false;
+}
+$("#zhihu-remove").onchange = () => {
+  $("#zhihu-secret").disabled = $("#zhihu-remove").checked;
+};
+
+async function openSettings(zhihuOnly = false) {
   const box = $("#setmask");
   box.classList.add("on");
+  $("#zhihu-settings").open = zhihuOnly === true;
+  $("#setsave").disabled = true;
   $("#setstat").textContent = "";
   $("#setstat").className = "setstat";
   try {
     const r = await fetch("/api/settings");
     const s = await r.json();
+    if (!r.ok || s.error) throw new Error(s.error || "设置读取失败");
+    updateZhihuSettings(s);
+    if (zhihuOnly === true) $("#zhihu-secret").focus();
     $("#vision-base").value = s.vision_base || "";
     $("#vision-model").value = s.vision_model || "";
     $("#vision-key").value = "";
@@ -2200,6 +2324,10 @@ async function openSettings() {
     $("#setkey").type = "password";
     $("#setkey").placeholder = s.key_set ? "已配置 " + (s.key_masked || "") + "，留空 = 不修改" : "必填（sk-...）";
     renderPresets(s.base || "", s.model || "");
+    for (const id of ["setbase","setmodel","vision-base","vision-model"]) {
+      $("#" + id).defaultValue = $("#" + id).value;
+    }
+    $("#setsave").disabled = false;
     state.modelName = s.model || "";
     const src = { settings: "界面里设的", env: "取自 .env", default: "默认值" };
     $("#setmeta").innerHTML =
@@ -2213,22 +2341,36 @@ async function openSettings() {
   }
 }
 
-function closeSettings() { $("#setmask").classList.remove("on"); }
+function closeSettings() {
+  $("#setmask").classList.remove("on");
+  for (const id of ["setkey","vision-key","zhihu-secret"]) $("#" + id).value = "";
+}
 
 async function saveSettings() {
-  const body = { base: $("#setbase").value, model: $("#setmodel").value };
+  const body = {};
+  const fields = {setbase:"base", setmodel:"model", "vision-base":"vision_base", "vision-model":"vision_model"};
+  for (const [id, key] of Object.entries(fields)) {
+    const field = $("#" + id);
+    if (field.value !== field.defaultValue) body[key] = field.value;
+  }
   const k = $("#setkey").value.trim();
   if (k) body.key = k;
-  body.vision_base = $("#vision-base").value;
-  body.vision_model = $("#vision-model").value;
+  const secret = $("#zhihu-secret").value.trim();
+  if ($("#zhihu-remove").checked) body.zhihu_access_secret = "";
+  else if (secret) body.zhihu_access_secret = secret;
   const visionKey = $("#vision-key").value.trim();
   if (visionKey) body.vision_key = visionKey;
   $("#setstat").textContent = "保存中…";
+  $("#setsave").disabled = true;
   $("#setstat").className = "setstat";
   try {
     const r = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const s = await r.json();
-    if (s.error) throw new Error(s.error);
+    if (!r.ok || s.error) throw new Error(s.error || "保存失败");
+    updateZhihuSettings(s);
+    for (const [id, key] of Object.entries(fields)) {
+      if (key in body) $("#" + id).defaultValue = body[key];
+    }
     state.modelName = s.model || "";
     $("#setkey").value = "";
     $("#setkey").placeholder = s.key_set ? "已配置 " + (s.key_masked || "") + "，留空 = 不修改" : "必填（sk-...）";
@@ -2237,6 +2379,8 @@ async function saveSettings() {
   } catch (err) {
     $("#setstat").textContent = "保存失败：" + String(err.message || err);
     $("#setstat").className = "setstat bad";
+  } finally {
+    $("#setsave").disabled = false;
   }
 }
 
@@ -2261,11 +2405,10 @@ $("#setmask").addEventListener("click", (e) => { if (e.target.id === "setmask") 
 $("#setsave").onclick = saveSettings;
 $("#settest").onclick = testSettings;
 
-// 演示实例（PAPERPRISM_DEMO=1）：显示常驻说明、藏掉模型设置（访客不该换 key）
 async function initDemo() {
   try {
     const d = await (await fetch("/api/health")).json();
-    if (d.usd_cny) state.usdCny = Number(d.usd_cny) || state.usdCny;   // 成本按人民币显示
+    if (d.usd_cny) state.usdCny = Number(d.usd_cny) || state.usdCny;
     refreshStats();
     if (!d.demo) return;
     $("#delete-paper").hidden = true;
@@ -2274,7 +2417,7 @@ async function initDemo() {
     if (sb) sb.style.display = "none";
     const dr = $("#drop div");
     if (dr) dr.innerHTML = "<b>松手就打开</b>演示实例：文件会留在这台服务器上；正式形态在本机运行、PDF 不上传";
-  } catch (err) { /* 离线或静态打开时忽略 */ }
+  } catch (err) { /* Ignore when offline or opened statically. */ }
 }
 
 window.addEventListener('DOMContentLoaded', () => {
@@ -2284,6 +2427,22 @@ window.addEventListener('DOMContentLoaded', () => {
   renderTaskGuide();
 });
 </script>
+<section id="region-toolbar" aria-label="选区操作" hidden>
+  <img id="region-preview" alt="选区截图">
+  <div>
+    <div id="region-status" role="status"></div>
+    <div class="region-actions">
+      <button id="region-figure" type="button">解读图表</button>
+      <button id="region-equation" type="button">公式 LaTeX 与释义</button>
+      <button id="region-table" type="button">读取表格</button>
+      <button id="region-redraw" type="button">重选</button>
+      <button id="region-cancel" type="button">取消</button>
+    </div>
+    <small>图表解读与公式释义会发送选区及相关原文，可能产生模型费用。</small>
+  </div>
+</section>
+<script src="/vendor/katex/katex.min.js"></script>
+<script src="/reading-math.js"></script>
 <script src="/ask-evidence.js"></script>
 <script src="/claim-evidence.js"></script>
 <script src="/reading-goal.js"></script>
@@ -2298,7 +2457,19 @@ window.addEventListener('DOMContentLoaded', () => {
 <script src="/reading-export.js"></script>
 <script src="/brand-menu.js"></script>
 <script src="/paper-compare.js"></script>
+<script src="/table-original.js"></script>
 <script src="/figure-catalogue.js"></script>
 <script src="/responsive-reader.js"></script>
+<script src="/reading-notebook.js"></script>
+<script src="/reading-editor.js"></script>
+<script src="/reading-position.js"></script>
+<script src="/reading-search.js"></script>
+<script src="/reading-navigation.js"></script>
+<script src="/reading-layout-core.js"></script>
+<script src="/reading-theme.js"></script>
+<script src="/reading-layout-editor.js"></script>
+<script src="/reading-layout.js"></script>
+<script src="/book-mode.js"></script>
+<script src="/reader-mode.js"></script>
 </body>
 </html>

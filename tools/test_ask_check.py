@@ -1,4 +1,4 @@
-"""逐项追问核查不能编造答案句子或越过输入快照。"""
+"""Verify ask_check only evaluates answer claims against the provided source snapshot."""
 import sys
 import tempfile
 import unittest

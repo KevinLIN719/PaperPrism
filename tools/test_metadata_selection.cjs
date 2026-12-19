@@ -10,9 +10,9 @@ const context = {
   pagesEl: {querySelector() {queried++;}},
 };
 vm.createContext(context);
-vm.runInContext(reader.slice(reader.indexOf('function select(i)'),reader.indexOf('/* 我自己的批注')),context);
+vm.runInContext(reader.slice(reader.indexOf('function select('),reader.indexOf('function renderNotes(')),context);
 vm.runInContext(reader.slice(reader.indexOf('async function revealPara('),reader.indexOf('function formatMathText(')),context);
-vm.runInContext(reader.slice(reader.indexOf('function paintMarks()'),reader.indexOf('/* 悬停预览：鼠标扫过')),context);
+vm.runInContext(reader.slice(reader.indexOf('function paintMarks()'),reader.indexOf('const tipEl = $("#ztip");')),context);
 (async () => {
   context.select(0);
   await context.revealPara(0);

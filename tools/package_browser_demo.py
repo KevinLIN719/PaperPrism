@@ -25,7 +25,7 @@ def package():
     html = html.replace('<title>', '<title>浏览器体验版 · ')
     html = html.replace('</head>', '<script src="./demo-adapter.js"></script></head>')
     html = html.replace('if (annoLeft) pending.set', 'if (false && annoLeft) pending.set')
-    html = html.replace('  maybeZhihu();   //', '  // 静态体验版不触发联网搜索。\n  // maybeZhihu();   //')
+    html = html.replace('  if (state.summary) maybeZhihu();', '  // Skip external Zhihu requests in the static demo.')
     html = html.replace('  loadList();\n  bindDrop();\n  initDemo();', '  loadList().then(run);\n  initDemo();')
     html = html.replace('</body>', '<script src="./demo-controls.js"></script></body>')
     html = html.replace('点击解读后，选区截图与相关正文会发送给配置的视觉模型。解读记录保存到本地书库，仅保留选区坐标与文字，不保存截图。', '浏览器体验版已锁定实时图表解读。下方预生成记录可展开查看，并回到原文选区核对；不会发送截图或调用模型。')

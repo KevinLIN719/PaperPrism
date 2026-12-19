@@ -1,4 +1,4 @@
-/* 窄窗口自动让出阅读区域，改变可用宽度时沿视图中心适配PDF。 */
+/* Collapse sidebar on narrow viewports and refit PDF around the viewport center on resize. */
 const readerResponsiveStyle=document.createElement('style');
 readerResponsiveStyle.textContent=`
   @media(max-width:1250px){#pick{max-width:min(260px,40vw)}#panel{width:min(460px,85vw)}#bar{gap:4px 7px;padding:6px 10px}}
@@ -16,6 +16,18 @@ function applyReaderBreakpoint(){
 narrowReader.addEventListener('change',applyReaderBreakpoint);
 if(narrowReader.matches)applyReaderBreakpoint();
 let readerResizeFrame=0,readerLastWidth=0;
+// Toolbar wrapping can change viewport height before ResizeObserver measures
+// the new width. Preserve the original point for the subsequent fit-to-width.
+function preserveReaderCenter(){
+  if(!state.doc)return ()=>{};
+  const scroll=$('#scroll'),doc=state.doc;
+  const anchor=captureZoomAnchor(scroll,pagesEl.querySelectorAll('.page'));
+  return ()=>{
+    if(anchor && doc===state.doc){
+      restoreZoomAnchor(scroll,pagesEl.querySelector('.page[data-page="'+anchor.page+'"]'),anchor);
+    }
+  };
+}
 new ResizeObserver(()=>{
   const width=$('#scroll').clientWidth;
   if(width===readerLastWidth)return;

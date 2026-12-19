@@ -40,8 +40,14 @@ function fixture() {
   }
   const f = fixture();
   const pending = f.context.drawPage(1);
+  let jumped = false;
+  const overlayReady = f.context.drawPage(1).then(()=>{jumped=true;});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.strictEqual(jumped,false,'reveal must wait for the observer-triggered render');
   f.resolve();
-  await pending;
+  await Promise.all([pending,overlayReady]);
+  await f.context.drawPage(1);
+  assert(f.context.state.drawn.has(1));
   assert.strictEqual(f.inserted.length, 1);
   assert.strictEqual(f.overlays.length, 1);
   assert.strictEqual(f.paints(), 1);
@@ -51,5 +57,20 @@ function fixture() {
   metadata.resolve();
   await skipped;
   assert.strictEqual(metadata.overlays.length, 0);
+  const retry=fixture();
+  const wrapper=retry.context.pagesEl.querySelector();
+  wrapper.isConnected=true;
+  wrapper.querySelectorAll=()=>[];
+  retry.context.warnBar=()=>{};
+  retry.context.console={warn(){}};
+  const getPage=retry.context.state.doc.getPage;
+  retry.context.state.doc.getPage=async()=>{throw Error('interrupted');};
+  await retry.context.drawPage(1);
+  assert(!retry.context.state.drawn.has(1));
+  retry.context.state.doc.getPage=getPage;
+  const retried=retry.context.drawPage(1);
+  retry.resolve();
+  await retried;
+  assert.equal(retry.overlays.length,1);
   console.log('PASS late page loading cannot paint into replaced pages or another document');
 })().catch(error => {console.error(error);process.exitCode=1;});

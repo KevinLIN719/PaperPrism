@@ -1,0 +1,140 @@
+[
+  {
+    "path": "papers_audit/c1_pmlr_clip.pdf",
+    "sha256": "2a4952960f350e50a3a4a847371b80b8aaa09ba82d1c2a8f6b30450e392a1fe4",
+    "kind": "figure",
+    "number": "3",
+    "page": 3
+  },
+  {
+    "path": "papers_audit/c5_opt.pdf",
+    "sha256": "dc88168a2514e4c66a5a791cab6dfacae9bbd566a3d86a119add151f31484d87",
+    "kind": "table",
+    "number": "1",
+    "page": 2,
+    "header": [
+      "Model",
+      "#L",
+      "#H",
+      "dmodel",
+      "LR",
+      "Batch"
+    ],
+    "rows": [
+      [
+        "125M",
+        "12",
+        "12",
+        "768",
+        "6.0e−4",
+        "0.5M"
+      ],
+      [
+        "350M",
+        "24",
+        "16",
+        "1024",
+        "3.0e−4",
+        "0.5M"
+      ],
+      [
+        "1.3B",
+        "24",
+        "32",
+        "2048",
+        "2.0e−4",
+        "1M"
+      ],
+      [
+        "2.7B",
+        "32",
+        "32",
+        "2560",
+        "1.6e−4",
+        "1M"
+      ],
+      [
+        "6.7B",
+        "32",
+        "32",
+        "4096",
+        "1.2e−4",
+        "2M"
+      ],
+      [
+        "13B",
+        "40",
+        "40",
+        "5120",
+        "1.0e−4",
+        "4M"
+      ],
+      [
+        "30B",
+        "48",
+        "56",
+        "7168",
+        "1.0e−4",
+        "4M"
+      ],
+      [
+        "66B",
+        "64",
+        "72",
+        "9216",
+        "0.8e−4",
+        "2M"
+      ],
+      [
+        "175B",
+        "96",
+        "96",
+        "12288",
+        "1.2e−4",
+        "2M"
+      ]
+    ]
+  },
+  {
+    "path": "papers_audit/c9_arxiv_gan.pdf",
+    "sha256": "ff5819e3a7b713c3bd3107b7de3d51fe0a347aa5d8444f0efdcf2345ef0a8b63",
+    "kind": "table",
+    "number": "1",
+    "page": 6,
+    "header": [
+      "Model",
+      "MNIST",
+      "TFD"
+    ],
+    "rows": [
+      [
+        "DBN [3]",
+        "138 ± 2",
+        "1909 ± 66"
+      ],
+      [
+        "Stacked CAE [3]",
+        "121 ± 1.6",
+        "2110 ± 50"
+      ],
+      [
+        "Deep GSN [6]",
+        "214 ± 1.1",
+        "1890 ± 29"
+      ],
+      [
+        "Adversarial nets",
+        "225 ± 2",
+        "2057 ± 26"
+      ]
+    ]
+  },
+  {
+    "path": "papers_audit/c8_crad_202330746.pdf",
+    "sha256": "53264ed65582c1dde9e35af331994a0eca80573c43ac49d1fa8efad2d781095e",
+    "kind": "table",
+    "number": "1",
+    "page": 4,
+    "caption_only_check": true
+  }
+]

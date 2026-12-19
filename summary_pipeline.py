@@ -1,4 +1,4 @@
-"""摘要生成后批量核对、有限收窄，再交付有原文依据的概括。"""
+"""Post-generation batch verification and bounded narrowing for source-grounded paper summaries."""
 import json
 import time
 from urllib.parse import urlparse
@@ -60,7 +60,7 @@ def complete(parsed):
     rows += [{'id':'c%d'%i,'text':c['claim']} for i,c in enumerate(summary['claims'])]
     rows += [{'id':'why','text':summary.get('why','')}]
     by_idx={llm.pidx(p):p for p in parsed['paras']}
-    # 优先保留主张引用，随后纳入全篇正文／图注，避免概括缺失关键结果或方法。
+    # Prioritize claim-cited paragraphs, then include body and caption text within budget.
     preferred=[c['idx'] for c in summary['claims']]
     ids=list(dict.fromkeys(preferred+[llm.pidx(p) for p in parsed['paras'] if p['kind'] in ('body','heading','caption')]))
     sources=[];budget=80000
@@ -75,7 +75,7 @@ def complete(parsed):
             item=results.get(row['id'],{})
             if item.get('status')=='支持':approved[row['id']]=row['text']
             elif item.get('revision'):revised[row['id']]=item['revision']
-        # 概括与主张同样处理修正；无修正的概括也有一次聚焦补核对机会。
+        # Apply revisions to both overviews and claims; retry unrevised overviews once.
         retry={row['id']:revised.get(row['id'],row['text']) for row in rows
                if row['id'] in revised or (row['id'].startswith('t') and row['id'] not in approved)}
         if retry:
@@ -104,7 +104,7 @@ def complete(parsed):
 
 
 def repair_cached_overview(summary):
-    """旧缓存已有核对主张时，直接恢复有据要点，不发起模型调用。"""
+    """Restore grounded overview points from legacy cached verified claims without an LLM call."""
     overview=summary.get('tl_dr') or []
     if overview and '未能从所选原文中确认足够的概括' in overview[0]:
         claims=[c for c in summary.get('claims',[]) if (c.get('support_review') or {}).get('status')=='支持']

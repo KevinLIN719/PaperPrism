@@ -1,4 +1,4 @@
-/* 追问保留当次输入选段，区分引用与未引用的输入材料。 */
+/* Preserve submitted source excerpts and distinguish cited from uncited inputs. */
 function askCitationState(record, paras) {
   const references = [...new Set([...String(record.a || '').matchAll(/\[\s*#(\d+)\s*\]|#(\d+)/g)].map(m=>Number(m[1] || m[2])))];
   const legacy = record.citation_version !== 1;
@@ -18,7 +18,7 @@ function renderAskAnswer(root, record) {
       : `<span class="err">${escapeHtml(m)}（来源未核实）</span>`;
   });
   root.appendChild(body);
-  // 旧段号漂移时不跳错位置：仅当当前原文仍匹配记录的选段才允许跳转。
+  // Only jump when current paragraph text still matches the recorded excerpt.
   const canJump = source => state.paras[source.idx] && (evidence.legacy
     || state.paras[source.idx].text.startsWith(source.text));
   body.querySelectorAll('.cite').forEach(button=> {
@@ -77,5 +77,5 @@ function renderAskReview(root,record,open=false) {
     }
     add('p',`模型：${review.meta.model}`,drawer).className='hint';root.appendChild(drawer);return;
   }
-  // 旧记录不自动补发请求；新回答在服务端完成核对后才展示。
+  // Do not backfill legacy records; new answers include server-side verification.
 }

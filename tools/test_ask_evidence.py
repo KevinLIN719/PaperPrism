@@ -1,4 +1,4 @@
-"""追问来源必须与当次输入及回答实际引用一致。"""
+"""Verify ask citations and source snapshots match the request inputs and reply."""
 import sys
 import tempfile
 import unittest

@@ -1,4 +1,4 @@
-/* 删除目标在打开对话框时固定，避免下拉选择变化后删错论文。 */
+/* Lock the deletion target when opening the dialog so picker changes cannot shift it. */
 (() => {
   const dialog = $('#delete-paper-dialog');
   let target = '', pending = false;

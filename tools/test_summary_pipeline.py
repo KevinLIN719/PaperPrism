@@ -1,4 +1,4 @@
-"""自动摘要只交付原文复核通过的概括，修正必须再核对。"""
+"""Tests for summary_pipeline verification, revision rechecks, and failure fallback."""
 import sys
 import json
 import unittest

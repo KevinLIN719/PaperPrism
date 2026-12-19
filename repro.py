@@ -1,14 +1,4 @@
-# -*- coding: utf-8 -*-
-"""复现可行性体检（reproduction feasibility check）。
-
-设计约束（写代码前定下的）：
-- **不跑代码、不接 agent、不碰 Colab**。PaperBench 的最好成绩是人类博士的
-  一半左右，而"结果对得上" 接近于 0 —— 一个高概率失败的"帮我复现"按钮会一
-  次性烧掉整个产品赖以生存的可核查信用。
-- 只回答四个问题：多大工作量 / 有没有官方代码 / 数据从哪来 / 哪几处会卡住。
-- 每一条判断都必须钉在具体段落上（idx 由模型给，后端校验存在性，对不上就丢），
-  复用第一跳的锚定纪律：宁可少贴，不可贴错。
-"""
+"""Read-only reproduction feasibility check anchored to parsed paper paragraphs."""
 import json
 import os
 import re
@@ -99,11 +89,7 @@ LINK_FIX = (
 
 
 def repair_links(text):
-    """修「URL 被换行拆开」的常见损坏：`https://github. com/x` / `https:// github.com/x`。
-
-    PDF 的文本层常把跨行处变成空格（我们拼行时也只在连字符处去空格），
-    不修的话正则捞不到仓库地址，复现体检就丢掉了最关键的一条证据。
-    """
+    """Repair URLs split across line breaks (e.g. 'https://github. com/x')."""
     out = text
     for pat, rep in LINK_FIX:
         out = pat.sub(rep, out)
@@ -111,7 +97,7 @@ def repair_links(text):
 
 
 def find_repos(parsed):
-    """从解析出的正文里捞 GitHub 仓库地址（按出现次数排序，去重）。"""
+    """Extract deduplicated GitHub repository slugs from parsed paragraphs, ordered by frequency."""
     seen = {}
     for p in parsed["paras"]:
         for m in REPO_RE.finditer(repair_links(p.get("text") or "")):
@@ -127,7 +113,7 @@ def find_repos(parsed):
 
 
 def github_info(full_name, timeout=8):
-    """查仓库状态：星数、最近提交、是否归档、是否有 requirements。失败返回 None。"""
+    """Fetch GitHub repository metadata; returns None on failure."""
     url = "https://api.github.com/repos/%s" % full_name
     req = urllib.request.Request(url, headers={
         "Accept": "application/vnd.github+json",
@@ -174,7 +160,7 @@ def select_repro_evidence(parsed, budget=32000):
         line = '[#%d] %s%s' % (llm.pidx(para), '图注 ' if para.get('kind') == 'caption' else '', text)
         candidates.append({'order':n, 'para':para, 'categories':categories, 'line':line})
     selected, used = [], set()
-    # 四类分别预留一份预算，避免前部正文耗尽预算而遗漏后文附录。
+    # Reserve an equal budget share per category so early body text does not crowd out appendices.
     share = remaining // len(EVIDENCE_CATEGORIES)
     for category in EVIDENCE_CATEGORIES:
         spent = 0
@@ -199,7 +185,7 @@ def _context(parsed, budget=32000):
 
 
 def _resolve(obj, by_idx, text_key):
-    """把 {idx, text} 钉到真实段落上；idx 不存在就整条丢弃。"""
+    """Anchor {idx, text} to an existing paragraph; drop if idx is invalid."""
     if not isinstance(obj, dict):
         return None
     try:
@@ -253,7 +239,7 @@ def validate(card, parsed):
 
 
 def _repo_evidence(parsed, repo_hint):
-    """官方代码：优先用正文里的 GitHub 链接，其次用模型给的仓库地址。"""
+    """Resolve repository evidence, prioritizing model hint then extracted GitHub links."""
     candidates = []
     if repo_hint:
         m = REPO_RE.search(repo_hint)
@@ -263,7 +249,7 @@ def _repo_evidence(parsed, repo_hint):
         if full not in candidates:
             candidates.append(full)
     checked = []
-    for full in candidates[:3]:            # 最多查三个，别拖慢
+    for full in candidates[:3]:            # Cap lookups at 3 candidates to limit latency.
         info = github_info(full)
         checked.append(full)
         if info:
@@ -274,7 +260,7 @@ def _repo_evidence(parsed, repo_hint):
 
 
 def repro_check(parsed, timeout=150, discipline="general", resources=None):
-    """一次模型调用 + 一次 GitHub 查询。返回 (card, meta)。"""
+    """Run reproduction feasibility check and GitHub lookup, returning (card, meta)."""
     t0 = time.time()
     name, focus = discipline_profile(discipline)
     resources = normalize_resources(resources)
@@ -331,7 +317,7 @@ def repro_check(parsed, timeout=150, discipline="general", resources=None):
     return card, meta
 
 
-if __name__ == "__main__":      # 手工试跑：python repro.py papers/xxx.pdf
+if __name__ == "__main__":
     import sys
 
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

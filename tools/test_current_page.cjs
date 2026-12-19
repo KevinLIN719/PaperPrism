@@ -43,10 +43,33 @@ context.document.activeElement = input;
 context.updatePageMeter();
 assert.strictEqual(input.value, '12');
 assert.strictEqual(input.dataset.page, 4);
+let reads=0;
+context.state.paras=[{get rects(){reads++;return [{page:5,bbox:[0,0,100,100]}];}}];
+for(let i=0;i<100;i++)assert.equal(context.currentReadingPage(),5);
+assert.equal(reads,1,'Index first text only once per paragraph array');
 
 bounds = [];
 assert.strictEqual(context.currentReadingPage(), 0);
 assert.strictEqual(context.currentBookmarkPage(), 0);
+// Reflow on the same page must move both controls, even with no page change.
+const rail={style:{}}, popup={style:{}};
+let paperLeft=350,readerLeft=330;
+const dock={
+  bookmarkRail:rail,bookmarkPopup:popup,readingBookmarkPath:'sample',state:{path:'sample'},
+  bookmarkPage:3,currentBookmarkPage:()=>3,
+  $:()=>({getBoundingClientRect:()=>({left:readerLeft,right:1040})}),
+  pagesEl:{querySelector:selector=>{
+    assert.strictEqual(selector,'.page[data-page="3"]');
+    return {getBoundingClientRect:()=>({left:paperLeft})};
+  }}
+};
+vm.runInNewContext(bookmark.slice(bookmark.indexOf('function updateBookmarkPage()'),
+  bookmark.indexOf('function renderBookmarkRail()')),dock);
+for(const [stage,page,expected] of [[330,350,350],[330,392.5,392.5],[0,20,20],[330,110,330]]){
+  readerLeft=stage;paperLeft=page;dock.updateBookmarkPage();
+  assert.strictEqual(rail.style.left,expected+'px');
+  assert.strictEqual(popup.style.left,(expected+48)+'px');
+}
 context.updatePageMeter();
 assert.strictEqual(input.value, '12');
 console.log('PASS page meter and bookmarks advance when the next page starts showing text and preserve typed navigation');

@@ -1,4 +1,3 @@
-/* 整体收起右侧标签页，保留面板内容与当前标签。 */
 const sidebarStyle = document.createElement('style');
 sidebarStyle.textContent = `
   body.sidebar-collapsed #panel {display:none}
@@ -27,6 +26,10 @@ sidebarToggle.innerHTML = '<svg viewBox="0 0 16 24" fill="none" stroke="currentC
 document.body.appendChild(sidebarToggle);
 const sidebarPanel = document.getElementById('panel');
 function positionSidebarToggle() {
+  const side = document.body.classList.contains('workspace-dual') ? '两侧' :
+    document.body.classList.contains('workspace-left') ? '左侧' : '右侧';
+  sidebarToggle.title = (sidebarPanel.hidden ? '展开' : '折叠') + side + '标签页';
+  sidebarToggle.setAttribute('aria-label', sidebarToggle.title);
   const edge = document.documentElement.clientWidth - sidebarPanel.getBoundingClientRect().left;
   sidebarToggle.style.setProperty('--sidebar-edge', Math.max(0, edge - 1) + 'px');
 }
@@ -34,15 +37,14 @@ new ResizeObserver(positionSidebarToggle).observe(sidebarPanel);
 window.addEventListener('resize', positionSidebarToggle);
 positionSidebarToggle();
 function setSidebarCollapsed(collapsed) {
+  const restoreCenter=typeof preserveReaderCenter==='function'?preserveReaderCenter():null;
   document.body.classList.toggle('sidebar-collapsed',collapsed);
   document.getElementById('panel').hidden = collapsed;
   resetKanshanDrag();
   positionSidebarToggle();
   sidebarToggle.setAttribute('aria-expanded', String(!collapsed));
-  const label = collapsed ? '展开右侧标签页' : '折叠右侧标签页';
-  sidebarToggle.setAttribute('aria-label', label);
-  sidebarToggle.title = label;
   if (collapsed) closeReadAlong();
+  restoreCenter?.();
 }
 sidebarToggle.onclick = () => {
   setSidebarCollapsed(!document.body.classList.contains('sidebar-collapsed'));

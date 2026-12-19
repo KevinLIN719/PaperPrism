@@ -19,7 +19,7 @@ for (const next of [1.15,1.9,.7,1]) {
   assert(Math.abs(rect.top+anchor.y*rect.height-300)<1e-8);
   assert(Math.abs(rect.left+anchor.x*rect.width-500)<1e-8);
 }
-scroll.scrollTop=710; // 视图中心落在第一页与第二页的20px空隙中。
+scroll.scrollTop=710; // Viewport center falls in the 20px gap between pages 1 and 2.
 const gap=context.captureZoomAnchor(scroll,pages);
 assert.strictEqual(gap.page,'1');assert.strictEqual(gap.y,1);
 assert.strictEqual(context.captureZoomAnchor(scroll,[]),null);

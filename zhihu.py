@@ -1,38 +1,20 @@
-# -*- coding: utf-8 -*-
-"""知乎讨论卡：把这篇论文里的概念，拿到知乎上搜一遍。
-
-为什么要有这一块：
-- 论文是写给同行看的，术语一出，新手就卡住；知乎上往往已经有人用「人话」讨论过同一个概念。
-- 所以这里不生成任何新内容，只做「把已有讨论找出来 + 说清楚它跟本文哪一段有关」。
-
-三条硬规则（比赛手册明确要求）：
-1. 失败 / 额度耗尽 / 搜不到 都必须在界面上说出来，不许静默失败；
-2. 每次搜索都花额度（知乎搜索 5000 次/天），所以结果按论文缓存进本地书库，重开不再调；
-3. 搜索词只从本文自己的术语里挑（优先「本文自创概念」），不猜、不扩写。
-
-契约见 zhihu/references/http-api.md：
-    GET https://developer.zhihu.com/api/v1/content/zhihu_search?Query=..&Count=..
-    Authorization: Bearer <Access Secret> / X-Request-Timestamp: 秒级时间戳
-    响应 {Code, Message, Data:{HasMore, Items:[{Title, ContentType, ContentText, Url, VoteUpCount, ...}]}}
-"""
+"""Zhihu discussion search integration for paper terminology with per-paper caching."""
 import json
-import os
 import re
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
-import llm  # 借用它的 _load_dotenv()，这样 .env 只在一个地方读
+import llm
 
 ENDPOINT = "https://developer.zhihu.com/api/v1/content/zhihu_search"
 SEARCH_PAGE = "https://www.zhihu.com/search?type=content&q="
 
-MAX_QUERIES = 3          # 一篇最多搜 3 个词（1 词 = 1 次额度）
-PER_QUERY = 3            # 每个词最多展示 3 条
-COUNT = 5                # 每次向知乎要 5 条，再自己筛
+MAX_QUERIES = 3
+PER_QUERY = 3
+COUNT = 5
 
-# 知乎错误码 -> 我们能给人看的话
 CODE_MSG = {
     10001: ("error", "知乎说请求参数不对（10001）"),
     20001: ("auth", "知乎鉴权失败（20001）：Access Secret 不对或已过期"),
@@ -41,7 +23,7 @@ CODE_MSG = {
 }
 
 EMPTY_MSG = {
-    "nokey": "没配置知乎能力：.env 里没有 ZHIHU_ACCESS_SECRET",
+    "nokey": "请在 PaperPrism 设置的「知乎拓展阅读」中填写自己的 Access Secret，保存后点「重试」。",
     "auth": "知乎鉴权失败：Access Secret 不对或已过期（去 developer.zhihu.com 个人中心看一眼）",
     "quota": "知乎今天的搜索额度用完了（5000 次/天），明天再来",
     "net": "连不上知乎（网络或代理问题）",
@@ -51,28 +33,19 @@ EMPTY_MSG = {
 }
 
 
-# ------------------------------------------------------------------ 环境
-
 def has_secret():
-    llm._load_dotenv()
-    return bool(os.environ.get("ZHIHU_ACCESS_SECRET", "").strip())
+    return bool(llm.zhihu_access_secret())
 
 
 def manual_url(q):
     return SEARCH_PAGE + urllib.parse.quote(q or "")
 
 
-# ------------------------------------------------------------------ HTTP
-
 def search(query, count=COUNT, timeout=20):
-    """调一次知乎搜索。返回 (items, err)。
-
-    err 是 None 或 (kind, message, http_code)，kind 取值 nokey/auth/quota/net/error。
-    绝不抛异常：网络这类失败必须变成卡片上的一行字，而不是把整个请求打挂。
-    """
-    if not has_secret():
+    """Run one Zhihu search, returning (items, err) without raising on network/API failures."""
+    secret = llm.zhihu_access_secret()
+    if not secret:
         return [], ("nokey", EMPTY_MSG["nokey"], None)
-    secret = os.environ["ZHIHU_ACCESS_SECRET"].strip()
     qs = urllib.parse.urlencode({"Query": query, "Count": str(count)})
     req = urllib.request.Request(
         ENDPOINT + "?" + qs,
@@ -102,7 +75,7 @@ def search(query, count=COUNT, timeout=20):
         if exc.code == 429:
             return [], ("quota", EMPTY_MSG["quota"], exc.code)
         return [], ("net", "知乎返回 HTTP %s%s" % (exc.code, ("：" + msg) if msg else ""), exc.code)
-    except Exception as exc:                      # URLError / timeout / 连接被重置
+    except Exception as exc:
         return [], ("net", "%s（%s）" % (EMPTY_MSG["net"], exc), None)
 
     try:
@@ -123,7 +96,7 @@ _TAG = re.compile(r"<[^>]+>")
 
 
 def _slim(it):
-    """把知乎的 17 个字段压成界面要用的 6 个：多余字段不往书库里存。"""
+    """Trim Zhihu result item fields for UI display and storage."""
     text = _TAG.sub("", it.get("ContentText") or "")
     text = re.sub(r"\s+", " ", text).strip()
     if len(text) > 110:
@@ -140,14 +113,8 @@ def _slim(it):
     }
 
 
-# ------------------------------------------------------------------ 相关度
-
 def _vocab(bundle):
-    """这篇论文自己的词表（中英都收）：用来判断一条知乎结果到底跟本文有没有关系。
-
-    为什么必须做这一步：知乎搜索是关键词匹配，搜「补偿行为」会把心理学回答全带回来，
-    搜「自建模」会带回来 Maya 建模教程 —— 直接展示给评委看就是事故。
-    """
+    """Extract paper-specific Chinese/English vocabulary to filter off-topic Zhihu results."""
     toks = set()
     summary = bundle.get("summary") or {}
     for g in (summary.get("glossary") or []):
@@ -169,7 +136,7 @@ def _vocab(bundle):
 
 
 def _score(item, vocab, q):
-    """一条结果命中几个「本文术语」（重叠的搜索词本身不算）。命中越多越可能是同一件事。"""
+    """Count paper vocabulary hits in a Zhihu result excluding the query term itself."""
     text = ((item.get("title") or "") + " " + (item.get("snippet") or "")).lower()
     ql = (q or "").lower()
     hits = 0
@@ -180,20 +147,12 @@ def _score(item, vocab, q):
     return hits
 
 
-# ------------------------------------------------------------------ 选词
-
 GENERIC = {"集成", "冗余", "正则化", "损失函数", "随机梯度下降", "反向传播", "过拟合",
            "归一化", "梯度下降", "神经网络", "深度学习", "机器学习"}
 
 
 def pick_queries(bundle):
-    """从这篇的术语表 + 批注里挑最多 3 个词去知乎搜。
-
-    先信 jump1 的术语表（那是专门挑的「读者最容易卡住的词」，而且干净），
-    再补批注里的「本文自创概念」（这类词最能体现这篇的独特性）。
-    用中文译名搜（知乎是中文社区，英文术语搜回来全是论文推销），没有中文才退回英文。
-    「集成」「冗余」这种三字以内的通用词先让位给更具体的词，它们搜出去全是别的话题。
-    """
+    """Select up to MAX_QUERIES specific terms from summary glossary and self-made annotations."""
     picks, seen = [], set()
 
     def add(term, zh, why):
@@ -217,12 +176,10 @@ def pick_queries(bundle):
             if isinstance(t, dict):
                 add(t.get("t"), t.get("zh"), "本文自创概念")
 
-    # 术语表内部的先后顺序沿用模型给的（越靠前越关键），这里只把三字以上的词提前
+    # Prefer terms of 3+ characters while preserving relative glossary order.
     picks.sort(key=lambda p: 0 if len(p["zh"] or p["q"]) >= 3 else 1)
     return picks[:MAX_QUERIES]
 
-
-# ------------------------------------------------------------------ 组装卡片
 
 DISCUSSION_TOPICS = (
     ('concept', '概念理解', ''),
@@ -235,7 +192,7 @@ def pick_topic_queries(bundle):
     terms = pick_queries(bundle)
     if not terms:
         return []
-    # 三个方向沿用同一论文核心术语，保留搜索主题的可追溯性。
+    # Reuse the primary paper term across all three discussion topics.
     anchor = terms[0]
     return [{**anchor, 'q': (anchor['q'] + ' ' + suffix).strip(),
              'topic': key, 'topic_name': name, 'why': name}
@@ -251,7 +208,7 @@ def topic_matches(item, topic):
     return topic not in patterns or bool(re.search(patterns[topic], text, re.I))
 
 def build_card(bundle, refresh=False):
-    """返回 (card, is_cached)。card 直接给前端渲染，也原样存进书库。"""
+    """Build or return cached Zhihu discussion card as (card, is_cached)."""
     cached = bundle.get("zhihu")
     if cached and cached.get("status") in ("ok", "empty") and not refresh:
         card = dict(cached)
@@ -314,7 +271,7 @@ def build_card(bundle, refresh=False):
     if total:
         status, error = "ok", None
     else:
-        # 全空：按「最需要人动手」的顺序报一个原因
+        # Report the most actionable error reason when all queries yield empty results.
         for k in ("auth", "quota", "net", "error", "nokey"):
             if k in kinds:
                 status, error = k, EMPTY_MSG[k]
@@ -329,19 +286,18 @@ def build_card(bundle, refresh=False):
         "queries": out,
         "total": total,
         "asked": len(queries),
-        "weak": weak,          # 搜到了东西但跟本文不是一个话题的词
+        "weak": weak,          # Queries that returned results unrelated to paper vocabulary.
     }, False
 
 
 def quota_hint():
-    """给 /api/health 用：一句话说清知乎这块现在能不能用。"""
+    """Return Zhihu integration availability and quota status for /api/health."""
     if not has_secret():
-        return {"key_set": False, "note": ".env 里没有 ZHIHU_ACCESS_SECRET"}
+        return {"key_set": False, "note": EMPTY_MSG["nokey"]}
     return {"key_set": True, "endpoint": ENDPOINT, "daily_quota": 5000}
 
 
 if __name__ == "__main__":
-    # 自测：python zhihu.py store/<sha12>.json
     import sys
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     path = sys.argv[1]

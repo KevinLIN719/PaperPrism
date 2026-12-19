@@ -1,0 +1,44 @@
+#region-toolbar:not([hidden]) {
+  position: fixed;
+  z-index: 70;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: max-content;
+  max-width: min(490px, calc(100vw - 16px));
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 6px 20px #0003;
+  font-size: 13px;
+}
+#region-preview {
+  width: clamp(46px, 15vw, 103px);
+  height: 72px;
+  object-fit: contain;
+  background: white;
+  border: 1px solid var(--line);
+}
+.region-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 5px 0;
+}
+#region-toolbar button {
+  background: var(--button-soft, var(--bg));
+  border-color: var(--line);
+  color: var(--button-ink, var(--ink));
+  padding: 4px 8px;
+}
+#region-toolbar button:hover,
+#region-toolbar button:focus-visible {
+  border-color: var(--accent);
+}
+#region-toolbar small { color: var(--muted); }
+.figure-selection.manual-region {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}

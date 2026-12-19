@@ -1,4 +1,4 @@
-/* 首版任务导读：从已有段落与批注组织可核对的阅读入口，不新增模型调用。 */
+/* Task-oriented reading guide built from existing paragraphs and annotations without extra model calls. */
 const READING_TASKS = {
   screen: [
     {title:'先判断研究问题是否与你有关', question:'作者想解决什么问题？现有方法哪里不够？', roles:['缺口','背景'], terms:/\b(problem|challenge|limitation|however|we address)\b|问题|挑战|不足|缺口/i},
@@ -29,7 +29,7 @@ function buildTaskGuide(paras, annots, goal) {
       const a = annots[i] || {};
       const role = (step.roles || []).includes(a.role);
       const term = step.terms.test(p.text || '');
-      // 复现设置等具体入口必须有内容线索，不能任意拿方法段充数。
+      // Require explicit role or term clues rather than falling back to arbitrary body paragraphs.
       if (!role && !term && step.kind !== 'caption') return null;
       return {idx:i, page:p.page, text:p.text, one:a.one_line || '',
         score:(role ? 20 : 0)+(term ? 10 : 0)

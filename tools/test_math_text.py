@@ -1,4 +1,4 @@
-"""已知符号字体编码与下标基线回归。"""
+"""Regression tests for symbol-font normalization and subscript baselines."""
 import sys
 import unittest
 from pathlib import Path

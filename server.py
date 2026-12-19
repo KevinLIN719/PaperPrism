@@ -1,14 +1,4 @@
-"""PaperPrism 本地后端：把 PDF 解析成段落，顺便当静态文件服务器。
-
-启动：
-    python server.py
-然后浏览器打开 http://127.0.0.1:8765
-
-接口：
-    GET  /api/health          -> {"ok": true}
-    GET  /api/papers          -> 项目 papers/ 目录里有哪些 PDF
-    POST /api/parse           -> body {"path": "papers/xxx.pdf"}，返回解析结果
-"""
+"""PaperPrism local HTTP backend serving PDF parsing, LLM endpoints, and static assets."""
 
 import json
 import os
@@ -16,6 +6,8 @@ import re
 import sys
 import threading
 import traceback
+from functools import lru_cache
+from pathlib import Path
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -33,20 +25,20 @@ import paper_compare
 import figure_catalogue
 import table_reader
 import store  # noqa: E402
+import note_anchors  # noqa: E402
 import zhihu  # noqa: E402
-import m1_parse  # noqa: E402  （要先把 vendor 路径塞进去，所以放在 sys.path 之后）
+import m1_parse  # noqa: E402
 
 WEB_DIR = os.path.join(ROOT, "web")
 PAPERS_DIR = os.path.join(ROOT, "papers")
-IMPORT_DIR = os.path.join(PAPERS_DIR, "imported")   # 用户拖进来的 PDF 存这里
-# 地址与端口：本地默认只监听回环；Railway 这类平台会注入 $PORT 并要求监听 0.0.0.0
+IMPORT_DIR = os.path.join(PAPERS_DIR, "imported")
+# Default to loopback locally; platforms like Railway inject $PORT and expect 0.0.0.0.
 PORT = int(os.environ.get("PORT") or os.environ.get("PAPERPRISM_PORT") or "8765")
 HOST = os.environ.get("PAPERPRISM_HOST", "127.0.0.1")
-# 演示实例：页面常驻一句「文件会留在这台机器上」，并且锁掉模型设置（免得访客换 key）
+# Demo mode locks model/key settings and disables paper deletion.
 DEMO = os.environ.get("PAPERPRISM_DEMO") == "1"
 
-# 批注是 2 个并发 worker 一批一批回写的，store.merge 是「读文件 → 改 → 写回」，
-# 不加锁就会互相覆盖（丢批注）。所有书库写入都走这把锁。
+# Serialize all store read-modify-write operations and concurrent uploads.
 _STORE_LOCK = threading.Lock()
 _UPLOAD_LOCK = threading.Lock()
 
@@ -59,11 +51,14 @@ MIME = {
     ".gif": "image/gif",
     ".png": "image/png",
     ".pdf": "application/pdf",
+    ".woff2": "font/woff2",
+    ".woff": "font/woff",
+    ".ttf": "font/ttf",
 }
 
 
 def anchor_of(idx, text):
-    """批注锚点：段序号 + 首 8 个词。首 8 词用来校验，对不上就丢弃批注。"""
+    """Build paragraph anchor from index and first 8 words for stale-annotation detection."""
     words = re.findall(r"[A-Za-z0-9''-]+", text)
     return {"idx": idx, "head": " ".join(words[:8])}
 
@@ -76,7 +71,11 @@ def parse_request(payload):
     if not full.lower().endswith(".pdf") or not os.path.isfile(full):
         raise ValueError("找不到这个 PDF：%s" % rel)
 
-    paras = m1_parse.parse_pdf(full)
+    with m1_parse.PARSE_LOCK, m1_parse.pymupdf.open(full) as doc:
+        scan = m1_parse.ocr_layout.is_scan(doc)
+        outline = m1_parse.ocr_layout.book_outline(doc)
+        paras = m1_parse._parse_pdf(doc, None, scan=scan)
+        sizes = {n: list(size) for n, size in m1_parse.LAST_PAGE_SIZES.items()}
     out = []
     for i, p in enumerate(paras):
         out.append({
@@ -93,11 +92,15 @@ def parse_request(payload):
         })
     return {
         "file": os.path.basename(full),
-        "pages": max((p["page"] for p in out), default=0),
+        "pages": max(sizes, default=0),
         "count": len(out),
+        "reading_mode": "scan" if scan else "standard",
+        "book_outline": outline,
+        "ocr_book": scan,
+        "ocr_layout_version": m1_parse.ocr_layout.VERSION,
         "parse_version": m1_parse.PARSE_VERSION,
         "geometry_version": m1_parse.GEOMETRY_VERSION,
-        "page_sizes": m1_parse.LAST_PAGE_SIZES,
+        "page_sizes": sizes,
         "paras": out,
     }
 
@@ -119,7 +122,7 @@ def repro_cached(payload):
         hit = (data.get("repro_profiles") or {}).get(cache_key)
     if hit and hit.get("signature") == list(signature):
         return {**hit, "cached": True}
-    parsed = parse_cached(payload)
+    parsed = reader_parse(payload, sha, _full)
     card, meta = repro.repro_check(parsed, discipline=discipline, resources=resources)
     out = {"file": parsed["file"], "card": card, "meta": meta, "signature": list(signature)}
     with _STORE_LOCK:
@@ -128,15 +131,10 @@ def repro_cached(payload):
 
 
 def zhihu_cached(payload):
-    """知乎讨论卡：结果按论文内容哈希缓存进书库，重开这篇不再花知乎额度。
-
-    只有 "搜到了" 和 "确实没搜到" 才落盘；没配 key / 鉴权失败 / 额度用完 都不落盘，
-    这样用户补上 key 或第二天再打开时，会自动重试，而不是一直卡在旧错误上。
-    """
+    """Return or compute Zhihu discussion card; only persist 'ok' or 'empty' states."""
     sha, _full, rel = paper_sha(payload)
     data = store.load(sha) or {}
-    # 前端会把内存里最新的摘要/批注一起传来：刚生成完还没落盘时也能立刻挑对术语，
-    # 避免和 /api/store 的写入抢时序（只用于这次挑词，不覆盖书库里的内容）。
+    # Overlay unsaved summary/annots from the client request without persisting them.
     snap = dict(data)
     if (payload or {}).get("summary"):
         snap["summary"] = payload["summary"]
@@ -156,12 +154,18 @@ def zhihu_cached(payload):
 
 
 def parse_cached(payload):
-    """解析结果按「文件 + 修改时间」缓存：同一篇论文反复要摘要时不用重新解析。"""
+    """Serialize cache misses so concurrent requests share a complete snapshot."""
+    with m1_parse.PARSE_LOCK:
+        return _parse_cached_locked(payload)
+
+
+def _parse_cached_locked(payload):
     rel = (payload or {}).get("path", "")
     full = os.path.abspath(os.path.join(ROOT, rel))
     stamp = None
     if os.path.isfile(full):
-        stamp = (full, os.path.getmtime(full))
+        stat = os.stat(full)
+        stamp = (full, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
         hit = _PARSE_CACHE.get(stamp)
         if hit is not None:
             return hit
@@ -170,6 +174,22 @@ def parse_cached(payload):
         _PARSE_CACHE.clear()
         _PARSE_CACHE[stamp] = data
     return data
+
+
+def parse_is_current(parsed):
+    return (parsed.get("parse_version") == m1_parse.PARSE_VERSION
+            and (not parsed.get("ocr_book")
+                 or parsed.get("ocr_layout_version") == m1_parse.ocr_layout.VERSION))
+
+
+def reader_parse(payload, sha, full):
+    """Use the same OCR paragraph numbers as the book currently serves from disk."""
+    with _STORE_LOCK:
+        parsed = (store.load(sha) or {}).get("parse") or {}
+    if parsed.get("ocr_book") and parse_is_current(parsed):
+        # Client-saved parses predate the inclusion of the file name.
+        return {**parsed, "file": os.path.basename(full)}
+    return parse_cached(payload)
 
 
 def paper_sha(payload):
@@ -182,8 +202,32 @@ def paper_sha(payload):
     return sha, full, rel
 
 
+@lru_cache(maxsize=4)
+def _index_sha(path, size, modified, changed):
+    return store.sha_of(path)
+
+
+def page_targets(payload):
+    """Read-only lazy geometry. Never reparse the paper or revive a deleted record."""
+    number = payload.get('page')
+    if type(number) is not int or number < 1:
+        raise ValueError('图表页码无效')
+    path = (Path(ROOT) / payload.get('path','')).resolve()
+    if not path.is_relative_to(Path(PAPERS_DIR).resolve()) or path.suffix.lower() != '.pdf' or not path.is_file():
+        raise ValueError('找不到这篇论文')
+    stat = path.stat()
+    sha = _index_sha(str(path),stat.st_size,stat.st_mtime_ns,stat.st_ctime_ns)
+    if sha != payload.get('sha'):
+        raise ValueError('论文已更换，请重新打开')
+    with _STORE_LOCK:
+        parsed = (store.load(sha) or {}).get('parse') or {}
+    if parsed.get('parse_version') != m1_parse.PARSE_VERSION:
+        return {'items':[]}
+    return {'items':figure_catalogue.catalogue(path,parsed,page_no=number)}
+
+
 def delete_paper(payload):
-    """删除列表中的PDF，可选保留同内容哈希对应的阅读记录。"""
+    """Delete a PDF from papers/ and optionally remove its stored reading records."""
     if DEMO:
         raise ValueError("演示实例不允许删除论文")
     rel = payload.get('path','')
@@ -206,54 +250,78 @@ def delete_paper(payload):
 
 
 def open_paper(payload):
-    """打开论文：本地书库命中就直接回放，一条模型调用都不发。"""
+    """Open a paper and replay cached store data without calling an LLM."""
     sha, full, rel = paper_sha(payload)
+    with _STORE_LOCK:
+        return _open_locked(sha, full, rel)
+
+
+def _open_locked(sha, full, rel):
     data = store.load(sha)
     if not data or not data.get("parse"):
         return {"cached": False, "sha": sha, "path": rel, "file": os.path.basename(full)}
-    # 解析规则升级过（PARSE_VERSION 变了）：旧的段落编号、分段、分类都不可信，
-    # 派生结果（摘要/批注/体检）也就对不上了 —— 丢掉重跑，别让老结果糊在新解析上。
-    if (data["parse"] or {}).get("parse_version") != m1_parse.PARSE_VERSION:
+    parsed = data["parse"]
+    if (parsed.get("parse_version") == m1_parse.PARSE_VERSION
+            and ("reading_mode" not in parsed or "book_outline" not in parsed)):
+        try:
+            with m1_parse.pymupdf.open(full) as doc:
+                scan = m1_parse.ocr_layout.is_scan(doc)
+                outline = m1_parse.ocr_layout.book_outline(doc)
+        except m1_parse.pymupdf.FileDataError:
+            # A previously parsed library record can still carry reading work.
+            scan, outline = bool(parsed.get("ocr_book")), []
+        parsed["reading_mode"] = "scan" if scan else "standard"
+        parsed["book_outline"] = outline
+        if scan and not parsed.get("ocr_book"):
+            parsed["ocr_layout_version"] = None
+        parsed["ocr_book"] = scan
+        store.save(sha, data)
+    # Invalidate derived artifacts when parse/layout version is stale.
+    if not parse_is_current(parsed):
+        data['notes'] = note_anchors.migrate(data.get('notes', []), data.get('parse'), None)
         for k in ("parse", "summary", "summary_meta", "annots", "repro", "zhihu", "usage"):
             data.pop(k, None)
-        with _STORE_LOCK:
-            store.save(sha, data)
+        store.save(sha, data)
         return {"cached": False, "sha": sha, "path": rel,
                 "file": os.path.basename(full), "stale": True}
-    with _STORE_LOCK:
-        data = store.merge(sha, {}, path=rel)      # 顺手更新"最近打开"
-        if m1_parse.refresh_caption_geometry(full,data["parse"]):
+    data = store.merge(sha, {}, path=rel)
+    if m1_parse.refresh_caption_geometry(full,data["parse"]):
+        data = store.save(sha,data)
+    if data.get("summary"):
+        repaired = summary_pipeline.repair_cached_overview(data["summary"])
+        if repaired is not data["summary"]:
+            data["summary"] = repaired
             data = store.save(sha,data)
-        if data.get("summary"):
-            repaired = summary_pipeline.repair_cached_overview(data["summary"])
-            if repaired is not data["summary"]:
-                data["summary"] = repaired
-                data = store.save(sha,data)
-        if data.get("figures"):
-            data["figures"] = figure.refresh_partial_labels(full, data["parse"], data["figures"])
-            data = store.save(sha, data)
+    if data.get("figures"):
+        data["figures"] = figure.refresh_partial_labels(full, data["parse"], data["figures"])
+        data = store.save(sha, data)
     return {"cached": True, "sha": sha, "path": rel, "file": data.get("file"), "bundle": data}
 
 
 def save_paper(payload):
-    """前端每跑完一段（解析 / 摘要 / 批注 / 体检）就把结果并进本地书库。"""
+    """Merge incremental client results (parse, summary, annots, notes, asks) into the store."""
     sha, full, rel = paper_sha(payload)
     patch = {k: payload.get(k) for k in
-             ("parse", "summary", "summary_meta", "repro", "annots", "note", "del_note", "ask", "usage", "del_figure", "del_ask", "reading_goal", "reading_discipline", "reading_bookmark", "repro_resources") if k in payload}
+             ("parse", "summary", "summary_meta", "repro", "annots", "note", "edit_note", "entry", "del_entry", "note_reanchor", "del_note", "ask", "usage", "del_figure", "del_ask", "reading_goal", "reading_discipline", "reading_bookmark", "repro_resources") if k in payload}
     patch["file"] = os.path.basename(full)
     patch["size"] = os.path.getsize(full)
     with _STORE_LOCK:
         data = store.merge(sha, patch, path=rel)
         if "annots" in patch:
-            # 批注是一段一批存进来的，同一个自创术语可能在多段被标；落盘前统一去重
+            # Deduplicate self-made terms across incremental annotation batches.
             ann, _n = llm.dedupe_selfmade_annots(data.get("annots") or {})
             if _n:
                 data = store.merge(sha, {"annots": ann}, path=rel)
-    return {"ok": True, "sha": sha, "counts": {
+    result = {"ok": True, "sha": sha, "counts": {
         "notes": len(data.get("notes") or []),
+        "entries": len(data.get("entries") or []),
         "asks": len(data.get("asks") or []),
         "annots": len(data.get("annots") or {}),
     }}
+    if 'parse' in patch or 'note_reanchor' in patch:
+        result['reading_bundle'] = {k: data.get(k) for k in
+            ('notes', 'entries', 'asks', 'ask_reviews', 'reading_bookmark', 'figures', 'reading_goal', 'reading_discipline', 'repro_resources')}
+    return result
 
 
 def list_papers():
@@ -294,19 +362,22 @@ def list_papers():
 class Handler(SimpleHTTPRequestHandler):
     server_version = "PaperPrism/0.2"
 
-    def log_message(self, fmt, *args):  # 安静一点，只留错误
+    def log_message(self, fmt, *args):
         if args and str(args[1] if len(args) > 1 else "").startswith(("4", "5")):
             sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
 
-    # ---------- 工具 ----------
     def send_json(self, obj, code=200):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            # Ignore client disconnects (e.g. aborted requests on page turn) during response write.
+            self.close_connection = True
 
     def send_file(self, path):
         if not os.path.isfile(path):
@@ -318,20 +389,18 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", MIME.get(ext, "application/octet-stream"))
         self.send_header("Content-Length", str(len(body)))
-        # 页面和脚本每次都取最新的：改了 reader.html 之后，浏览器若拿缓存，
-        # 会继续用旧 JS 渲染——明明是新的解析结果，看起来却像「老版」。
+        # Disable browser caching for static assets so UI updates take effect immediately.
         self.send_header("Cache-Control", "no-store, must-revalidate")
         self.end_headers()
         self.wfile.write(body)
 
-    # ---------- 路由 ----------
     def do_GET(self):
         path = self.path.split("?")[0]
         if path == "/api/health":
             return self.send_json({
                 "ok": True,
                 "demo": DEMO,
-                "usd_cny": llm.USD_CNY,      # 界面把美元成本换算成人民币时用这个汇率
+                "usd_cny": llm.USD_CNY,
                 "llm": {
                     "model": llm.config()["model"],
                     "base": llm.config()["base"],
@@ -341,14 +410,14 @@ class Handler(SimpleHTTPRequestHandler):
             })
         if path == "/api/papers":
             return self.send_json({"papers": list_papers()})
-        if path == "/api/settings":           # 设置面板：当前模型/地址/密钥（打码）+ 来源
+        if path == "/api/settings":
             return self.send_json(llm.settings_info())
-        if path == "/api/library":            # 本地书库索引：哪些论文已经有批注/笔记
+        if path == "/api/library":
             return self.send_json({"library": store.library()})
         if path.startswith("/api/"):
             return self.send_json({"error": "unknown api"}, 404)
 
-        if path.startswith("/pdf/"):            # 原来的 PDF 本身，给阅读器渲染原版式用
+        if path.startswith("/pdf/"):
             from urllib.parse import unquote
             rel = unquote(path[5:].lstrip("/"))
             target = os.path.abspath(os.path.join(PAPERS_DIR, rel))
@@ -356,8 +425,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({"error": "forbidden"}, 403)
             return self.send_file(target)
 
-        if path in ("/", ""):
-            path = "/reader.html"          # 主界面 = 原版式阅读器；重排视图留在 /index.html
+        if path in ("/", "", "/index.html"):
+            path = "/reader.html"
         target = os.path.abspath(os.path.join(WEB_DIR, path.lstrip("/")))
         if not target.startswith(WEB_DIR):
             return self.send_json({"error": "forbidden"}, 403)
@@ -455,18 +524,21 @@ class Handler(SimpleHTTPRequestHandler):
             except (ValueError,UnicodeError) as exc:
                 self.send_json({'error':str(exc)},400)
             return
-        if route == "/api/upload":            # 拖进来的 PDF：原始字节直传，存 papers/imported/
+        if route == "/api/upload":
             return self.handle_upload()
-        if route not in ("/api/table-read", "/api/figure-catalogue", "/api/compare", "/api/parse", "/api/jump1", "/api/annotate", "/api/ask", "/api/repro",
-                         "/api/open", "/api/store", "/api/forget", "/api/zhihu", "/api/paper/delete", "/api/explain",
+        if route not in ("/api/equation-read", "/api/table-read", "/api/table-region", "/api/figure-catalogue", "/api/compare", "/api/parse", "/api/jump1", "/api/annotate", "/api/ask", "/api/repro",
+                         "/api/open", "/api/store", "/api/zhihu", "/api/paper/delete", "/api/explain",
                          "/api/settings", "/api/settings/test", "/api/figure", "/api/claim-check", "/api/ask-check"):
             return self.send_json({"error": "unknown api"}, 404)
         try:
             n = int(self.headers.get("Content-Length") or 0)
             payload = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            if route == '/api/table-region':
+                _, full, _ = paper_sha(payload)
+                return self.send_json(table_reader.read_region(full, payload))
             if route == '/api/table-read':
                 sha,full,rel = paper_sha(payload)
-                parsed = parse_cached(payload)
+                parsed = reader_parse(payload, sha, full)
                 idx = payload.get('idx')
                 identifier = payload.get('item_id')
                 if identifier is not None and (not isinstance(identifier, str) or not identifier or len(identifier) > 120):
@@ -475,9 +547,19 @@ class Handler(SimpleHTTPRequestHandler):
                     raise ValueError('表格段号无效')
                 return self.send_json(table_reader.read_table(full, parsed, idx, item_id=identifier))
             if route == '/api/figure-catalogue':
+                if 'page' in payload:
+                    return self.send_json(page_targets(payload))
                 sha,full,rel=paper_sha(payload)
-                parsed=parse_cached(payload)
-                return self.send_json({'index_version':figure_catalogue.INDEX_VERSION,'items':figure_catalogue.catalogue(full,parsed)})
+                parsed = reader_parse(payload, sha, full)
+                import equation_catalogue
+                items=figure_catalogue.catalogue(full,parsed)
+                return self.send_json({'index_version':figure_catalogue.INDEX_VERSION,'items':items,
+                                       'equations':[] if parsed.get("ocr_book") else equation_catalogue.catalogue(full,items)})
+            if route == '/api/equation-read':
+                import equation_reader
+                sha, full, _ = paper_sha(payload)
+                parsed = reader_parse(payload, sha, full)
+                return self.send_json(equation_reader.complete(full,parsed,payload.get('equation_id'),payload.get('region')))
             if route == '/api/compare':
                 paths = payload.get('paths')
                 if not isinstance(paths,list) or not 2 <= len(paths) <= 3 or any(not isinstance(path,str) for path in paths) or len(set(paths)) != len(paths):
@@ -524,8 +606,8 @@ class Handler(SimpleHTTPRequestHandler):
             if route == "/api/paper/delete":
                 return self.send_json(delete_paper(payload))
             if route == "/api/explain":
-                sha,_,rel = paper_sha(payload)
-                parsed = parse_cached(payload)
+                sha, full, rel = paper_sha(payload)
+                parsed = reader_parse(payload, sha, full)
                 idx = payload.get('idx')
                 if type(idx) is not int:
                     raise ValueError('段号无效')
@@ -540,25 +622,21 @@ class Handler(SimpleHTTPRequestHandler):
                 with _STORE_LOCK:
                     store.merge(sha,{'paragraph_explanation':result},path=rel)
                 return self.send_json({'explanation':result,'cached':False})
-            if route == "/api/settings":       # 保存模型配置（写 settings.json，不重启即生效）
-                if DEMO:                       # 演示实例不允许访客改 key / 换厂商
+            if route == "/api/settings":
+                if DEMO:
                     return self.send_json({"error": "演示实例已锁定模型设置"}, 403)
                 llm.save_settings(payload)
                 return self.send_json(llm.settings_info())
-            if route == "/api/settings/test":  # 测试连接：发一个几 token 的请求
+            if route == "/api/settings/test":
                 if DEMO:
                     return self.send_json({"ok": False, "error": "演示实例已锁定模型设置"})
                 return self.send_json(llm.test_connection())
             if route == "/api/parse":
                 return self.send_json(parse_cached(payload))
-            if route == "/api/zhihu":           # 知乎讨论卡（站内搜索 API，结果进书库缓存）
+            if route == "/api/zhihu":
                 return self.send_json(zhihu_cached(payload))
-            if route == "/api/forget":          # 丢掉这篇的本地记录，强制重跑
-                sha, _full, rel = paper_sha(payload)
-                with _STORE_LOCK:
-                    return self.send_json({"ok": store.delete(sha)})
             if route == "/api/open":
-                return self.send_json(open_paper(payload))
+                return self.send_json({**open_paper(payload), 'page_index':figure_catalogue.INDEX_VERSION})
             if route == "/api/store":
                 return self.send_json(save_paper(payload))
             if route == "/api/repro":
@@ -582,7 +660,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({"review":result,"cached":False})
             if route == "/api/claim-check":
                 sha, _full, rel = paper_sha(payload)
-                parsed = parse_cached(payload)
+                parsed = reader_parse(payload, sha, _full)
                 with _STORE_LOCK:
                     book = store.load(sha) or {}
                 claim = next((c for c in (book.get("summary") or {}).get("claims", [])
@@ -601,8 +679,8 @@ class Handler(SimpleHTTPRequestHandler):
                     store.merge(sha,{"claim_review":result},path=rel)
                 return self.send_json({"review":result,"cached":False})
             if route == "/api/figure":
-                parsed = parse_cached(payload)
                 sha, full, rel = paper_sha(payload)
+                parsed = reader_parse(payload, sha, full)
                 try:
                     result = figure.explain(full, parsed, payload)
                 except figure.FigureOutputError as exc:
@@ -611,32 +689,30 @@ class Handler(SimpleHTTPRequestHandler):
                     store.merge(sha, {"figure_record": result["record"]}, path=rel)
                 return self.send_json(result)
             if route == "/api/ask":
-                # 追问：选中段 + 检索命中的段落 + 摘要要点
-                parsed = parse_cached(payload)
                 q = (payload.get("question") or "").strip()
                 if not q:
                     return self.send_json({"error": "问题为空"}, 400)
                 idx = payload.get("idx")
                 idx = int(idx) if isinstance(idx, (int, float)) else None
-                res = ask_pipeline.complete(parsed,q,idx=idx,summary=payload.get("summary"))
                 sha, _full, rel = paper_sha(payload)
+                parsed = reader_parse(payload, sha, _full)
+                res = ask_pipeline.complete(parsed,q,idx=idx,summary=payload.get("summary"))
                 patch = {"ask":res["record"]}
                 if res.get("review"):patch["ask_review"] = res["review"]
                 with _STORE_LOCK:
                     store.merge(sha,patch,path=rel)
                 return self.send_json({"file":parsed["file"],**res})
             if route == "/api/annotate":
-                # 第二跳：给一批段落（3–4 段）写批注
-                parsed = parse_cached(payload)
                 batch = [int(x) for x in (payload.get("batch") or [])][:6]
                 if not batch:
                     return self.send_json({"error": "batch 为空"}, 400)
+                sha, full, _ = paper_sha(payload)
+                parsed = reader_parse(payload, sha, full)
                 items, meta = llm.annotate_batch(parsed, batch)
                 return self.send_json({"file": parsed["file"], "items": items, "meta": meta})
-            # 第一跳：解析（带缓存）+ 结构化摘要
-            parsed = parse_cached(payload)
-            summary, meta = summary_pipeline.complete(parsed)
             sha, _full, rel = paper_sha(payload)
+            parsed = reader_parse(payload, sha, _full)
+            summary, meta = summary_pipeline.complete(parsed)
             with _STORE_LOCK:
                 store.merge(sha,{"summary":summary,"summary_meta":meta},path=rel)
             return self.send_json({
@@ -645,7 +721,7 @@ class Handler(SimpleHTTPRequestHandler):
                 "summary": summary,
                 "meta": meta,
             })
-        except Exception as exc:  # 把错误原样回给前端，方便我调试
+        except Exception as exc:
             traceback.print_exc()
             self.send_json({"error": str(exc)}, 400)
 

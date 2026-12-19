@@ -1,4 +1,4 @@
-"""只删除项目列表PDF，保留或清除同内容记录，拒绝越界及旧任务回写。"""
+"""Tests for deleting project PDFs, preserving or clearing shared records, and rejecting invalid paths."""
 import sys
 import tempfile
 import unittest
@@ -36,6 +36,23 @@ class PaperDeleteTests(unittest.TestCase):
         sha,_,_ = server.paper_sha({'path':'papers/imported/test.pdf'})
         self.assertEqual(sha,self.sha)
         self.assertEqual(store.load(sha)['asks'],self.book['asks'])
+
+    def test_partial_regeneration_preserves_reading_records(self):
+        records = {
+            'notes': self.book['notes'], 'asks': self.book['asks'],
+            'figures': [{'id': 'fig1'}], 'reading_goal': 'present',
+            'reading_bookmark': {'bookmarks': [{'page': 3}]},
+            'parse': {'pages': 3}, 'repro_resources': {'time': '2h'},
+        }
+        store.save(self.sha, {**records, 'annots': {'1': {'idx': 1}, '2': {'idx': 2}}})
+        path = 'papers/imported/test.pdf'
+        server.save_paper({'path': path, 'summary': {'tl_dr': ['updated']}})
+        server.save_paper({'path': path, 'annots': [{'idx': 1, 'one': 'updated'}]})
+        saved = store.load(self.sha)
+        self.assertEqual({key: saved[key] for key in records}, records)
+        self.assertEqual(saved['summary']['tl_dr'], ['updated'])
+        self.assertEqual(saved['annots']['1']['one'], 'updated')
+        self.assertEqual(saved['annots']['2'], {'idx': 2})
 
     def test_delete_records_blocks_late_result_until_reimport(self):
         server.delete_paper({'path':'papers/imported/test.pdf','keep_records':False})

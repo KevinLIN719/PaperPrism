@@ -6,7 +6,6 @@
   --muted:#616161;
   --line:#dedede;
   --accent:#171717;
-  --hi:rgba(255,204,0,.25);
   --button-ink:#202020;
   --button-soft:#f1f1f1;
   --button-hover:#e5e5e5;
@@ -20,6 +19,39 @@ body #panel {background:#fff;border-color:#d5d5d5}
 body #tabs {background:#fff;padding-top:13px}
 body #tabs button.tab {border-radius:0;color:#555;padding:8px 11px}
 body #tabs button.tab.on {color:#111;background:#fff;box-shadow:inset 0 -2px #111}
+body #tabs button.tab {min-width:0;padding-inline:3px}
+.overview-goal,.notebook-tools {display:flex;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--line);font-size:13px}
+.overview-goal select,.notebook-tools :is(input,select) {font:inherit;background:white;padding:6px;border:1px solid #ddd;min-width:0}
+.overview-goal button {margin-left:auto}
+.notebook-tools input {flex:1}
+.notebook-tools {position:sticky;top:0;background:white;z-index:1}
+.notebook-filters {display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:10px 0}
+.notebook-filters .hint {margin:0 auto 0 0}
+#notebook-tag {font:inherit;max-width:42%;border:1px solid var(--line);color:var(--ink);background:var(--paper);padding:4px}
+body #panel .notebook-filters button {padding:3px 6px;font-size:12px;color:var(--ink);background:transparent;border:1px solid var(--line)}
+body #panel .notebook-filters button:hover {border-color:var(--muted)}
+.notebook-filters [hidden] {display:none}
+#notebook-list article {border-top:1px solid var(--line);padding:12px 0;overflow-wrap:anywhere}
+#notebook-list article p {white-space:pre-wrap;margin:5px 0}
+#notebook-list small,#notebook-list details {color:var(--muted)}
+#notebook-list summary {cursor:pointer}
+#notebook-list button {margin:6px 6px 0 0}
+#ask-scope {margin-bottom:10px;overflow-wrap:anywhere}
+body #reading-purpose #full-route {margin:12px 0}
+@media(max-width:1250px) and (min-width:901px) {
+  body #panel {position:fixed;inset:0 0 0 auto;z-index:70;box-shadow:-6px 0 22px #0001}
+}
+@media(max-width:900px) {
+  body {flex-direction:column}
+  body #stage {min-height:0}
+  body #panel {width:100%;height:42vh;border-top:1px solid #bbb;border-left:0}
+  body #panel #tabs {padding:4px 5px 0}
+  body:not(.sidebar-collapsed) #sidebar-toggle {right:0;top:58vh;transform:translateY(-100%);height:42px}
+  body:not(.sidebar-collapsed) #sidebar-toggle svg {transform:rotate(90deg)}
+  body #panel .notebook-tools {padding:8px;gap:4px}
+  body #panel #tabs button.tab {font-size:12px}
+  body #panel #tabs .n {display:none}
+}
 body button,
 body :is(#bar,#panel,#readalong-card,#delete-paper-dialog,.setacts,header) button,
 body :is(#pick,#pnum,textarea,input,select) {border-radius:0}
@@ -30,17 +62,34 @@ body button.primary:hover:not(:disabled),
 body #panel button.noteadd:hover:not(:disabled) {background:#333;color:white}
 body .page {background:#fff;box-shadow:none;border:0;outline:1px solid #ddd}
 body .hit {border-radius:0}
-body .hit.on {border-color:#ad8617}
-body .hit:hover {border-color:#b89b43}
+body .hit:hover {border-color:#c9b98c}
+body .hit.on {border-color:#b9a46d}
 body #panel :is(.claim,.qhis,.notecard,.srcbox,.claim-evidence,.source-quote) {border-radius:0}
 body #panel button.cite,body #panel .source-quote {background:#f5f5f5;color:#222}
 body #panel .claim {background:#fff;color:#111;border-color:#ddd}
 body #panel .claim:hover {background:#f7f7f7}
 body #panel .claim em {color:#626262}
-body #kanshan .kanshan-speech {border-color:#999;border-radius:0}
-body #kanshan .kanshan-speech::before {border-color:#999}
 body #bookmark-popup {background:#fff;border-color:#888;border-radius:0;box-shadow:none}
 body #bookmark-popup textarea {border-radius:0}
 body #bookmark-colors button {border-radius:50%}
 .style-preview-back {font-size:12px;color:#555;margin-right:8px;text-decoration:underline;text-underline-offset:3px}
 @media(max-width:700px) {body #bar {padding:8px 12px;gap:5px 7px}body #pick {max-width:220px}}
+
+/* Consistent readable actions, including modules with their own button rules. */
+body button {color:var(--button-ink);background:var(--button-soft);border-color:#a3a3a3}
+body button:disabled {color:#646464;background:#ededed;border-color:#bcbcbc;opacity:1;cursor:default}
+body button:focus-visible,body :is(input,select,textarea,a,[tabindex]):focus-visible {outline:2px solid var(--accent);outline-offset:3px}
+body :is(#go,#askgo,#figure-explain,#repro-evaluate,#setsave),body button.primary,body #panel button.noteadd {background:#171717;color:#fff;border-color:#171717}
+body :is(#go,#askgo,#figure-explain,#repro-evaluate,#setsave):disabled,body button.primary:disabled,body #panel button.noteadd:disabled {background:#ededed;color:#646464;border-color:#bcbcbc}
+#reading-resume-prompt {position:fixed;right:20px;top:18%;z-index:65;display:flex;align-items:stretch;max-width:calc(100vw - 40px);background:white;border:1px solid #999;box-shadow:0 3px 14px #0002}
+@media(min-width:1251px){body:not(.sidebar-collapsed) #reading-resume-prompt{right:480px}}
+#reading-resume-prompt[hidden] {display:none}
+body #reading-resume-prompt button {padding:10px 12px;background:#fff;color:#202020;border:0;white-space:normal;text-align:left}
+body #reading-resume-prompt button:hover {background:#eee}
+body #reading-resume-prompt .resume-go {border-left:3px solid #333}
+@media(max-width:700px) {#reading-resume-prompt {right:10px;top:auto;bottom:46vh;max-width:calc(100vw - 20px)}}
+
+body #panel button.record-delete,body #panel button.notedel,body #readalong-card header button {color:#704126}
+body #panel .legend button.mk-背景,body #panel .legend button.mk-背景:hover:not(:disabled) {background:#5c626b;background-image:none;color:#fff}
+body #panel .legend button.mk-局限,body #panel .legend button.mk-局限:hover:not(:disabled) {background:#71518f;background-image:none;color:#fff}
+body #panel .legend button {background-image:none}

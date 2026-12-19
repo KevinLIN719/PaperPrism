@@ -1,4 +1,4 @@
-"""自动追问必须在展示前通过核对，失败不得泄露未经处理草稿。"""
+"""Verify ask_pipeline checks drafts before delivery and never leaks unverified text."""
 import sys
 import unittest
 from pathlib import Path

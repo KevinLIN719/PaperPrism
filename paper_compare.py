@@ -1,4 +1,4 @@
-"""以原文候选并排对照论文，保留每篇来源与条件。"""
+"""Side-by-side paper comparison using source paragraph candidates, preserving per-paper provenance and conditions."""
 import re
 import hashlib
 import json
@@ -47,7 +47,7 @@ def compare_documents(documents):
                     if re.search(r'\bappendix\b|supplement|附录', text, re.I):
                         appendix = True
                 heading_match = re.search(SECTION_HINTS[topic], section, re.I)
-                # 章节优先，不让Challenge等高频专名或however压过摘要、方法和讨论。
+                # Prioritize matching sections so frequent terms do not outweigh abstract/methods/discussion.
                 if para.get('kind') != 'body' or not (heading_match or re.search(pattern, text, re.I)):
                     continue
                 if topic == '局限与边界' and not re.search(pattern, text, re.I):
@@ -72,10 +72,10 @@ def compare_documents(documents):
 
 
 def summary_sources(comparison, column, parsed=None):
-    """逐篇收集完整候选段，有限预算不截断句子。"""
+    """Collect complete candidate paragraphs per paper within budget without truncating sentences."""
     sources = {}
     budget = 36000
-    # 交错取各主题首选，避免前一个主题耗尽预算。
+    # Interleave top candidates across topics so one topic does not exhaust the budget.
     for rank in range(max((len(row['cells'][column]) for row in comparison['rows']), default=0)):
         for row in comparison['rows']:
             cell = row['cells'][column]
@@ -85,8 +85,7 @@ def summary_sources(comparison, column, parsed=None):
             if source['idx'] not in sources and len(source['text']) <= budget:
                 sources[source['idx']] = source
                 budget -= len(source['text'])
-    # 在候选后补正文上下文；小论文可覆盖全文，长论文仍有明确预算。
-    # 跳过参考文献与附录，避免把别人的研究或附录案例当作本文核心问题。
+    # Pad remaining budget with body context while skipping references and appendices.
     excluded = False
     for idx, para in enumerate((parsed or {}).get('paras', [])):
         text = para.get('text', '')
@@ -105,7 +104,7 @@ def cache_key(sources, cfg):
 
 
 def summarize(sources, cfg):
-    """生成和复核均隔离在单篇论文内；修正最多复核一次。"""
+    """Generate and verify summaries per paper in isolation; revisions are verified at most once."""
     if not sources:
         return {'items': {}, 'usage': {}, 'model': cfg['model'],
                 'issues': {topic:'no_sources' for topic in TOPICS}}
@@ -130,7 +129,7 @@ def summarize(sources, cfg):
         usage = llm.merge_usage(usage, cost)
     corrections = [{'id': key, 'text': item['revision']} for key, item in reviewed.items()
                    if key in rows and item.get('status') != '支持' and item.get('revision')]
-    # 先前空项或无修正句的失败项也有一次聚焦整理机会，而非直接清空。
+    # Give missing or unrevised topics one focused repair attempt before dropping them.
     unresolved = [topic for topic in TOPICS if reviewed.get(topic, {}).get('status') != '支持'
                   and topic not in {row['id'] for row in corrections}]
     repair_failed = False

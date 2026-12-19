@@ -1,4 +1,4 @@
-"""数字引用与行内根式的断段回归：python tools/test_continuations.py。"""
+"""Regression tests for numeric citations and inline radicals across paragraph breaks."""
 import sys
 import unittest
 from pathlib import Path

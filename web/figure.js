@@ -1,8 +1,30 @@
-/* 图表首个小单元：页面内框选、坐标归一与本地截图预览。 */
 let figureRecords = [];
 let figureMode = false;
 let figureDrag = null;
 let figureSelection = null;
+const regionToolbar = $('#region-toolbar');
+const regionPreview = $('#region-preview');
+
+function hideRegionToolbar() {
+  regionToolbar.hidden = true;
+  regionPreview.removeAttribute('src');
+}
+function positionRegionToolbar() {
+  if (regionToolbar.hidden || !figureSelection) return;
+  const box = pagesEl.querySelector('.manual-region');
+  if (!box) return;
+  const rect = box.getBoundingClientRect();
+  const viewport = $('#scroll').getBoundingClientRect();
+  const width = regionToolbar.offsetWidth, height = regionToolbar.offsetHeight;
+  const left = Math.min(innerWidth - width - 8, Math.max(8, rect.left));
+  const below = rect.bottom + 8;
+  const above = rect.top - height - 8;
+  const top = Math.min(innerHeight - height - 8,
+    Math.max(viewport.top + 8, below + height < viewport.bottom ? below : above));
+  Object.assign(regionToolbar.style, {left: left + 'px', top: top + 'px'});
+}
+$('#scroll').addEventListener('scroll', positionRegionToolbar, {passive: true});
+window.addEventListener('resize', positionRegionToolbar);
 
 function cancelFigureDrag() {
   if (!figureDrag) return;
@@ -15,7 +37,7 @@ function setFigureMode(on) {
   figureMode = on;
   pagesEl.classList.toggle('figure-mode', on);
   $('#figure-toggle').setAttribute('aria-pressed', String(on));
-  $('#figure-toggle').textContent = on ? '取消框选' : '框选图表';
+  $('#figure-toggle').textContent = on ? '取消框选' : '区域解读';
   if (typeof paintReadAlongLinks === 'function') paintReadAlongLinks();
   if (on && typeof closeReadAlong === 'function') closeReadAlong();
   if (typeof syncKanshan === 'function') syncKanshan();
@@ -23,14 +45,21 @@ function setFigureMode(on) {
 function clearFigure() {
   setFigureMode(false);
   figureSelection = null;
+  hideRegionToolbar();
   $('#figure-explain').hidden = true;
   $('#figure-explain').disabled = false;
   $('#figure-result').replaceChildren();
   $('#figure-preview').hidden = true;
   $('#figure-preview').removeAttribute('src');
   $('#figure-return').hidden = $('#figure-clear').hidden = true;
-  $('#figure-status').textContent = '尚未选取图表。';
+  $('#equation-manual').hidden = $('#table-manual').hidden = true;
+  $('#figure-status').textContent = '尚未选择区域。';
   pagesEl.querySelectorAll('.figure-selection').forEach(el => el.remove());
+}
+function startFigureSelection() {
+  clearFigure();
+  setFigureMode(true);
+  $('#figure-toggle').focus();
 }
 function figurePoint(e, wrap) {
   const r = wrap.getBoundingClientRect();
@@ -45,16 +74,27 @@ function placeFigureBox(box, b) {
     width: (b[2]-b[0])*100+'%', height: (b[3]-b[1])*100+'%'});
 }
 $('#figure-toggle').onclick = () => {
-  if (!state.doc) { $('#figure-status').textContent = '请先打开一篇论文。'; showTab('figure'); return; }
-  setFigureMode(!figureMode);
-  showTab('figure');
+  if (!state.doc) { warnBar('请先打开文档。'); return; }
+  if (figureMode) clearFigure();
+  else startFigureSelection();
 };
 $('#figure-clear').onclick = clearFigure;
-document.addEventListener('keydown', e => { if (e.key === 'Escape') setFigureMode(false); });
+$('#region-redraw').onclick = startFigureSelection;
+$('#region-cancel').onclick = () => { clearFigure(); $('#figure-toggle').focus(); };
+$('#region-figure').onclick = () => $('#figure-explain').click();
+$('#region-equation').onclick = () => $('#equation-manual').click();
+$('#region-table').onclick = () => $('#table-manual').click();
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !document.querySelector('dialog[open]') &&
+      (figureMode || (figureSelection?.manual && !figureSelection.result))) {
+    clearFigure();
+    $('#figure-toggle').focus();
+  }
+});
 pagesEl.addEventListener('pointerdown', e => {
   if (!figureMode || e.button !== 0) return;
   const wrap = e.target.closest('.page');
-  if (!wrap || !wrap.querySelector('canvas')) return;
+  if (!wrap || !state.drawn.has(Number(wrap.dataset.page))) return;
   e.preventDefault();
   cancelFigureDrag();
   const box = document.createElement('div');
@@ -76,25 +116,32 @@ pagesEl.addEventListener('pointerup', e => {
   const r = d.wrap.getBoundingClientRect();
   cancelFigureDrag();
   if ((b[2]-b[0])*r.width < 12 || (b[3]-b[1])*r.height < 12) {
-    $('#figure-status').textContent = '选区太小，请拖动框出完整图表。'; return;
+    warnBar('选区太小，请重新框选。'); return;
   }
   const crop = document.createElement('canvas');
   const x = Math.floor(b[0]*canvas.width), y = Math.floor(b[1]*canvas.height);
   crop.width = Math.max(1, Math.ceil(b[2]*canvas.width)-x);
   crop.height = Math.max(1, Math.ceil(b[3]*canvas.height)-y);
   crop.getContext('2d').drawImage(canvas, x, y, crop.width, crop.height, 0, 0, crop.width, crop.height);
-  figureSelection = {page: Number(d.wrap.dataset.page), bounds: b};
+  figureSelection = {page: Number(d.wrap.dataset.page), bounds: b, manual: true};
+  const box = document.createElement('div');
+  box.className = 'figure-selection manual-region';
+  placeFigureBox(box, b);
+  d.wrap.appendChild(box);
   $('#figure-result').replaceChildren();
   $('#figure-explain').hidden = false;
   $('#figure-explain').disabled = false;
   $('#figure-explain').textContent = '解读图表';
-  figureSelection.context = collectFigureContext(state.paras, figureSelection, state.sizes);
-  $('#figure-preview').src = crop.toDataURL('image/png');
+  const image = crop.toDataURL('image/png');
+  regionPreview.src = $('#figure-preview').src = image;
   $('#figure-preview').hidden = false;
-  $('#figure-status').textContent = `第 ${figureSelection.page} 页 · 已截取图表，可重新框选替换。`;
+  $('#region-status').textContent = $('#figure-status').textContent = `第 ${figureSelection.page} 页 · 选区预览`;
   $('#figure-return').hidden = $('#figure-clear').hidden = false;
+  $('#equation-manual').hidden = $('#table-manual').hidden = false;
   setFigureMode(false);
-  showTab('figure');
+  regionToolbar.hidden = false;
+  positionRegionToolbar();
+  $('#region-figure').focus({preventScroll: true});
 });
 $('#figure-return').onclick = () => {
   if (!figureSelection) return;
@@ -107,7 +154,7 @@ $('#figure-return').onclick = () => {
 };
 
 
-// 距离仅用于候选排序，不将相邻文字直接当作证据。
+// Distance ranks candidate context only; proximity does not confirm evidence.
 function figureDistance(para, selection, sizes) {
   const size = sizes[String(selection.page)] || [612, 792];
   const b = selection.bounds;
@@ -122,7 +169,7 @@ function figureDistance(para, selection, sizes) {
   return best;
 }
 function figureReference(text) {
-  const m = String(text).match(/(?:\b(Fig(?:ure)?\.?|Table)\s*|([图表])\s*)(\d+[a-z]?)(?![\w])/i);
+  const m = String(text).match(/(?:\b(Fig(?:ure)?\.?|Table)\s*|([图表])\s*)(\d+[-—–－一.]\d+|\d+[a-z]?(?![\w]))/i);
   if (!m) return null;
   return {type: /table/i.test(m[1] || '') || m[2] === '表' ? 'table' : 'figure', number: m[3].toLowerCase()};
 }
@@ -131,13 +178,15 @@ function mentionsFigure(text, ref) {
   const pattern = ref.type === 'table' ? '(?:Tables?\\.?|表)' : '(?:Figures?\\.?|Figs?\\.?|图)';
   return new RegExp(pattern + '\\s*' + ref.number + '(?![a-z0-9])', 'i').test(text);
 }
-// 自动收集候选上下文供后续解读使用；位置邻近不代表证据已确认。
-function collectFigureContext(paras, selection, sizes) {
+function collectFigureContext(paras, selection, sizes, item = null) {
   const candidates = paras.map((p, i) => ({p, i, distance: figureDistance(p, selection, sizes)}));
   const captions = candidates.filter(x => x.p.kind === 'caption' && x.distance <= .12)
     .sort((a,b) => a.distance-b.distance || a.i-b.i);
-  const caption = captions[0] || null;
-  const ref = caption ? figureReference(caption.p.text) : null;
+  // A catalogue entry without a paragraph ID must not borrow a neighbour's caption.
+  const caption = item
+    ? candidates.find(x => x.i === item.idx && x.p.kind === 'caption' && x.p.page === selection.page)
+    : captions[0];
+  const ref = figureReference(item?.caption || caption?.p.text || '');
   const paragraphs = candidates.filter(x => x.p.kind === 'body')
     .map(x => ({...x, match: mentionsFigure(x.p.text, ref)}))
     .filter(x => x.match || x.distance <= .15)
@@ -146,7 +195,7 @@ function collectFigureContext(paras, selection, sizes) {
     .map(x => ({idx: x.i, page: x.p.page, text: x.p.text,
       reason: x.match ? 'figure_reference' : 'nearby'}));
   return {
-    caption: caption ? {idx: caption.i, page: caption.p.page, text: caption.p.text, reason: 'nearby'} : null,
+    caption: caption ? {idx: caption.i, page: caption.p.page, text: caption.p.text, reason: item ? 'catalogue' : 'nearby'} : null,
     paragraphs,
   };
 }
@@ -157,14 +206,28 @@ $('#figure-explain').onclick = async () => {
   if (!selection || selection.loading) return;
   if (selection.result) { openFigureRecord(selection.result.record.id); return; }
   const path = state.path, token = state.annoToken;
+  if (selection.manual) {
+    hideRegionToolbar();
+    if ($('#panel').hidden) setSidebarCollapsed(false);
+    showTab('figure');
+  }
   selection.loading = true;
   $('#figure-explain').disabled = true;
   $('#figure-explain').textContent = '正在解读…';
   $('#figure-status').textContent = '正在解读并对照图像、原文核对…';
   try {
+    const context = selection.manual
+      ? {paragraphs: state.paras
+          .map((p, idx) => ({idx, distance: p.kind === 'body' && p.page === selection.page
+            ? figureDistance(p, selection, state.sizes) : Infinity}))
+          .filter(p => p.distance <= .08)
+          .sort((a, b) => a.distance - b.distance)
+          .slice(0, 4)
+          .map(({idx}) => ({idx}))}
+      : selection.context;
     const response = await fetch('/api/figure', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({path, page: selection.page, bounds: selection.bounds, context: selection.context}),
+      body: JSON.stringify({path, page: selection.page, bounds: selection.bounds, context, manual: selection.manual}),
     });
     const data = await response.json();
     if (token !== state.annoToken || path !== state.path) return;
@@ -275,12 +338,18 @@ function openFigureRecord(id) {
   if (record) locateFigureRecord(record);
 }
 function locateFigureRecord(record) {
+  if (typeof dismissReadingResume === 'function') dismissReadingResume();
+  const bounds = record.location_bounds || record.bounds;
+  const retainedRegion = figureSelection?.manual && record.page === figureSelection.page &&
+    bounds?.length === 4 && bounds.every((value, index) => value === figureSelection.bounds[index]);
+  if (figureSelection?.manual && !retainedRegion) clearFigure();
   if (typeof readingBookmarkFigure !== 'undefined') readingBookmarkFigure = record.id;
   const wrap = pagesEl.querySelector(`.page[data-page="${record.page}"]`);
   if (!wrap) return;
   pagesEl.querySelectorAll('.figure-selection').forEach(el => el.remove());
-  const box = document.createElement('div'); box.className = 'figure-selection';
-  placeFigureBox(box, record.location_bounds || record.bounds); wrap.appendChild(box);
+  const box = document.createElement('div');
+  box.className = 'figure-selection ' + (retainedRegion ? 'manual-region' : 'located-figure');
+  placeFigureBox(box, bounds); wrap.appendChild(box);
   box.scrollIntoView({block:'center', behavior:'auto'});
   drawPage(Number(record.page));
 }
@@ -297,6 +366,7 @@ function recordMatchesParagraph(record, p) {
 function renderFigureLinks(i, onlyRecord = null) {
   const root = $('#figure-links'); if (!root) return;
   root.replaceChildren();
+  if (!onlyRecord && typeof appendCatalogueLinks === 'function') appendCatalogueLinks(root,i);
   const p = state.paras[i];
   const records = onlyRecord ? [onlyRecord] : p ? figureRecords.filter(r => recordMatchesParagraph(r,p)) : [];
   for (const record of records) {
@@ -309,6 +379,7 @@ function renderFigureLinks(i, onlyRecord = null) {
 }
 function paintFigureRecordTargets(wrap, pno) {
   wrap.querySelectorAll('.figure-record-target').forEach(el => el.remove());
+  if (readingByRegion()) return;
   for (const record of figureRecords.filter(r => r.page === pno)) {
     const target = document.createElement('div');
     target.className = 'figure-record-target';

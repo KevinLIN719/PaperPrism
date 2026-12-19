@@ -1,4 +1,4 @@
-"""图表复核必须有来源、修正再核对、失败保留已通过部分且不泄露草稿。"""
+"""Tests for figure_check evidence grounding, revision rechecks, and partial failure handling."""
 import json
 import sys
 import unittest

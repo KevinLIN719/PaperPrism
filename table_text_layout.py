@@ -1,15 +1,8 @@
-"""保守读取紧邻表注、列对齐且单行单元格的原生文字表，不猜测缺列。"""
 import re
 from statistics import median
 
 
 def read_multiline_numeric(page, item, normalize):
-    """Recover wrapped column names over complete numeric rows, without spanning headers.
-
-    A native full-width rule must separate every header word from every data row.
-    Numeric columns must agree across all rows; ambiguous/empty cells reject the table.
-    An originally empty stub heading remains empty.
-    """
     import m1_parse
     regions = [m1_parse.pymupdf.Rect([v*(page.rect.width if n % 2 == 0 else page.rect.height)
                                      for n, v in enumerate(r['bounds'])])
@@ -114,11 +107,6 @@ def read_multiline_numeric(page, item, normalize):
 
 
 def read_ruled(page, item, normalize):
-    """Single header row and fully populated numeric columns bounded by native rules.
-
-    Unlike the left-aligned fallback, numeric cells may be centered/right-aligned.
-    Multilevel headers, standard-error rows and missing cells are refused as a whole.
-    """
     import m1_parse
     regions = [m1_parse.pymupdf.Rect([v*(page.rect.width if n % 2 == 0 else page.rect.height)
                                      for n, v in enumerate(r['bounds'])])
@@ -225,14 +213,14 @@ def read(page, item, normalize):
         if not all(re.search(r'[^\W\d_]',text(g)) for g in groups):continue
         below=0<=line['top']-cap[3]<=65
         above=0<=cap[1]-line['bottom']<=65
-        # 本轮只支持表注在上、单层完整表头；表注在下需另做顶部边界验证。
+        # Only caption-above single-tier headers are supported; caption-below needs top-border verification.
         if not below:continue
         x0,x1=groups[0][0][0],groups[-1][-1][2]
         if max(x0,cap[0])>=min(x1,cap[2]):continue
         if below and any(other['top']>=cap[3] and other['bottom']<line['top']
                          and any(w[0]<x1 and w[2]>x0 for w in other['words'])
                          for other in lines[:pos]):
-            # 不跳过第一层表头再把第二层误当完整列名。
+            # Do not skip an upper header tier and treat the second tier as complete column names.
             continue
         anchors=[g[0][0] for g in groups]
         rows=[];previous=line;invalid=False
@@ -240,16 +228,16 @@ def read(page, item, normalize):
             if above and data['top']>=cap[1]-2:break
             height=median(w[3]-w[1] for w in previous['words'])
             if data['top']-previous['bottom']>max(14,height*1.3):
-                # 大间隔后仍有对齐数值行，可能是表内分组，不能静默交付前半张表。
+                # Aligned numeric rows after a large gap indicate an inner group; do not return a partial table.
                 if any(re.fullmatch(r'[\d.,%−+\-]+',str(w[4])) and
                        abs(w[0]-anchor)<=12 for w in data['words'] for anchor in anchors[1:]):
                     invalid=True
                 break
-            # 只检查同一水平范围，邻栏正文不作为表格数据。
+            # Restrict to the header horizontal span so adjacent column prose is ignored.
             selected=[w for w in data['words'] if w[0]>=x0-12 and w[2]<=x1+12]
             if not selected:break
             if len(selected)!=len(data['words']):
-                # 不静默丢掉无标题的首列或超出表头宽度的数据列。
+                # Do not silently drop an untitled leading column or data extending past header width.
                 invalid=True;break
             cells=[[] for _ in anchors]
             for word in selected:

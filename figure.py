@@ -1,4 +1,3 @@
-"""图表解读：按页面坐标裁图，使用真实原文候选辅助视觉模型。"""
 import base64
 import hashlib
 import re
@@ -80,7 +79,6 @@ def context_sources(parsed, payload):
 
 
 def selection_is_partial(page, bounds, caption):
-    """以图注绑定的图片区判断选区是否覆盖整图，排除图注文字本身。"""
     if not caption:
         return None
     norm = lambda text: re.sub(r"\s+", "", text).lower()
@@ -93,7 +91,7 @@ def selection_is_partial(page, bounds, caption):
         if int(r['page']) != page.number + 1:
             continue
         rect = m1_parse.pymupdf.Rect(r['bbox'])
-        # 图注文字矩形不是图片区域，框选完整图片时无需把图注一起框入。
+        # Caption text rects are excluded from the figure area.
         if not caption.get('figure_rects') and caption_head and caption_head in norm(page.get_textbox(rect)):
             continue
         if rect.get_area() > 0:
@@ -104,7 +102,8 @@ def selection_is_partial(page, bounds, caption):
 
 
 def figure_label(caption):
-    match = figure_catalogue.CAPTION.match(caption['text']) if caption else None
+    match = (figure_catalogue.BOOK_CAPTION.match(caption['text']) or
+             figure_catalogue.CAPTION.match(caption['text'])) if caption else None
     return match.group() if match else None
 
 
@@ -119,7 +118,6 @@ class FigureOutputError(ValueError):
 
 
 def request_explanation(messages, cfg):
-    """最多两次；空响应和截断均不可作为完整解读保存。"""
     total_usage = {}
     reason = '模型返回格式不完整'
     for attempt, budget in enumerate((4096, 8192), 1):
@@ -170,16 +168,20 @@ def explain(path, parsed, payload):
                         if p.get('i', i) == caption_idx and p['kind'] == 'caption'), None)
         native_caption = None
         if isinstance(context, dict) and context.get('item_id'):
-            item = next((item for item in figure_catalogue.catalogue(path, parsed)
+            item = next((item for item in figure_catalogue.catalogue(path, parsed, page_no=page_no)
                          if item['id'] == context['item_id'] and item['page'] == page_no), None)
             if item:
-                native_caption = item['caption']
+                idx = item.get('idx')
+                # Old clients selected the nearest caption, sometimes in another panel.
+                # Resolve the binding from the current index before building citations.
+                payload = {**payload, 'context': {**context, 'caption': {'idx': idx} if idx is not None else None}}
+                native_caption = item['caption'] if idx is None else None
                 caption = {'text': item['caption'], 'figure_rects': [
                     {'page': region['page'], 'bbox': [v*(doc[region['page']-1].rect.width if n % 2 == 0
                                                        else doc[region['page']-1].rect.height)
                                                      for n, v in enumerate(region['bounds'])]}
                     for region in item['regions']]}
-        geometry_partial = selection_is_partial(page, bounds, caption)
+        geometry_partial = None if payload.get('manual') is True else selection_is_partial(page, bounds, caption)
         pix = page.get_pixmap(matrix=m1_parse.pymupdf.Matrix(scale, scale), clip=clip, alpha=False)
         data_url = 'data:image/png;base64,' + base64.b64encode(pix.tobytes('png')).decode('ascii')
     sources = context_sources(parsed, payload)
@@ -215,18 +217,19 @@ def explain(path, parsed, payload):
         label = figure_label(caption) or label
     label = label or figure_label(caption) or '图表选区'
     partial = resolve_partial(geometry_partial, result.get('partial'))
-    region = [round(x, 5) for x in bounds]
-    record_id = hashlib.sha256(json.dumps([page_no, region]).encode()).hexdigest()[:16]
+    region = list(bounds) if payload.get('manual') is True else [round(x, 5) for x in bounds]
+    record_id = hashlib.sha256(json.dumps([page_no, [round(x, 5) for x in region]]).encode()).hexdigest()[:16]
     response['record'] = {'id': record_id, 'page': page_no, 'bounds': region,
                           'title': '第%d页 %s%s' % (page_no, label, '（一部分）' if partial else ''),
                           'result': response['result'], 'sources': response['sources'], 'meta': response['meta'],
                           'partial': partial,
                           'created': int(time.time())}
+    if payload.get('manual') is True:
+        response['record']['manual'] = True
     return response
 
 
 def refined_location_bounds(page, bounds, caption):
-    """Tighten navigation within the original crop when full figure geometry exists."""
     label = figure_label(caption)
     if not label or not re.match(r'(?:Fig|图)', label, re.I):
         return None
@@ -251,9 +254,10 @@ def refined_location_bounds(page, bounds, caption):
 
 
 def refresh_partial_labels(path, parsed, records):
-    """Refresh scope labels and navigation geometry without regenerating analysis."""
     with m1_parse.pymupdf.open(path) as doc:
         for record in records:
+            if record.get('manual') is True:
+                continue
             page_no, bounds = validate_region(record, len(doc))
             captions = [p for p in parsed['paras'] if p['kind'] == 'caption'
                         and any(r['page'] == page_no for r in p.get('rects', []))]
@@ -269,7 +273,7 @@ def refresh_partial_labels(path, parsed, records):
                     record['location_bounds'] = location
             title = record.get('title', '').replace('（一部分）', '')
             if geometry is False and figure_label(caption):
-                # 旧标题若只指向子图，提醒旧正文也可能只解读了子图，不静默改写内容。
+                # Flag panel-specific titles without silently rewriting stale body text.
                 if re.search(r'(?:图|Fig(?:ure)?\.?)\s*\d+[A-Za-z]', title, re.I):
                     record['scope_corrected'] = True
                 title = '第%d页 %s' % (page_no, figure_label(caption))

@@ -1,0 +1,58 @@
+[
+  {
+    "path": "papers_audit/c1_jmlr.pdf",
+    "sha256": "8831edca732dd939854957b4b1a493fa553e7b43dd431a5d4fee15493bba6e3e",
+    "baseline": [["1", 7], ["2", 8], ["3", 9], ["4", 10], ["5", 14], ["6", 16], ["7", 16], ["8", 17], ["9", 22], ["10", 27], ["11", 29]],
+    "shapes": [["1", 7, 9, 45], ["2", 8, 3, 9], ["3", 9, 2, 6], ["4", 10, 5, 25], ["5", 14, 12, 56], ["6", 16, 6, 18], ["7", 16, 4, 28], ["8", 17, 3, 12], ["9", 22, 14, 98], ["10", 27, 5, 25], ["11", 29, 4, 8]]
+  },
+  {
+    "path": "papers_audit/c2_aps_ligo.pdf",
+    "sha256": "af436561e6c10988c206dddece92955d508377840473a6f2f22fd870c67106b7",
+    "baseline": [["I", 7]],
+    "shapes": [["I", 7, 6, 30]]
+  },
+  {
+    "path": "papers_audit/c4_nber_w29649.pdf",
+    "excluded": [["3", 26, "Body reference to Table 3; the only caption is Table 8"]],
+    "sha256": "a24afe79a05f8570129ae15537e91508e1044b4d82053073b7ea1fa1e5944ad3",
+    "baseline": [["1", 13], ["2", 16], ["3", 17], ["3", 18], ["4", 22], ["5", 23], ["6", 24], ["7", 25], ["8", 26], ["3", 26], ["9", 27], ["10", 29], ["11", 30], ["12", 31], ["13", 36], ["14", 37], ["15", 38], ["16", 41]],
+    "shapes": [["1", 13, 4, 20], ["2", 16, 9, 36], ["3", 17, 19, 76], ["3", 18, 26, 104], ["4", 22, 15, 60], ["5", 23, 15, 60], ["6", 24, 15, 60], ["7", 25, 15, 60], ["8", 26, 9, 99], ["9", 27, 6, 36], ["10", 29, 9, 99], ["11", 30, 9, 99], ["12", 31, 12, 84], ["13", 36, 11, 44], ["14", 37, 11, 44], ["15", 38, 11, 44], ["16", 41, 3, 21]]
+  },
+  {
+    "path": "papers_audit/c5_llm_survey.pdf",
+    "anchors": [
+      ["1", 8, [[1, 1, "分组", "Publicly Available"], [28, 2, "Model", "Skywork [103]"], [29, 1, "分组", "Closed Source"], [35, 5, "Base Model", "LaMDA-PT"], [41, 4, "Size (B)", "1200"], [55, 5, "Base Model", "PanGu-α"], [56, 13, "Evaluation / CoT", "✓"]]],
+      ["5", 23, [[1, 7, "Bias", "✓"], [4, 7, "Bias", "×"], [4, 10, "d_model", "18432"], [16, 11, "MCL", "512"]]],
+      ["6", 23, [[2, 2, "Decoding Complexity", "O(H(N²+H))"], [2, 3, "Training Complexity", "O(TH(log T+N²+H))"], [4, 3, "Training Complexity", "O(TH²)"], [6, 2, "Decoding Complexity", "O(MH(T+H))"]]],
+      ["8", 29, [[1, 2, "Batch Size (#tokens)", "32K→3.2M"], [1, 3, "Learning Rate", "6 × 10⁻⁵"], [4, 8, "Weight Decay", "lr²"], [18, 3, "Learning Rate", "2 × 10⁻⁵"]]],
+      ["10", 35, [[1, 3, "Instruction Numbers", "80,000"], [3, 5, "Chat / AlpacaFarm", "/∗"], [11, 1, "Models", "LLaMA (13B)"], [20, 7, "QA / BBH3k", "27.28"]]],
+      ["12", 47, [[1, 1, "Ingredient", "Task Description"], [12, 3, "Prin.", "①③"], [13, 3, "Prin.", "③④"], [17, 3, "Prin.", "②③"], [27, 1, "Ingredient", "Other Designs"]]],
+      ["14", 57, [[1, 1, "Level", "Basic"], [7, 3, "Task", "Knowledge Reasoning"], [11, 4, "Dataset", "HH-RLHF [183]"], [13, 2, "Ability", "Interaction with External Environment"], [20, 3, "Task", "Data Interface"]]],
+      ["15", 64, [[1, 2, "Evaluation", "MMLU [362]"], [26, 1, "Method", "Benchmark"], [27, 1, "Method", "Human"], [28, 2, "Evaluation", "SciBench [730]"], [29, 1, "Method", "Model"], [33, 2, "Evaluation", "ChatEval [734]"]]],
+      ["16", 67, [[1, 5, "Language Generation / HumanEval↑", "79.88"], [1, 6, "Knowledge Utilization / TriviaQA↑", "54.54"], [16, 10, "Interaction with Environment / WebShop↑", "45.12/15.60"], [31, 3, "Human Alignment / C-Pairs↓", "18.60"], [31, 4, "Human Alignment / WinoGender↑", "62.50/72.50/79.17"], [45, 10, "Tool Manipulation / Gorilla-HF↑", "0.00"]]],
+      ["17", 68, [[1, 4, "ChatGPT", "20.66"], [2, 5, "Supervised", "41.40 [741]"], [11, 5, "Supervised", "—"], [13, 2, "Datasets", "GSM8k"], [18, 1, "Tasks", "IR / Conversational Recommendation"]]]
+    ],
+    "sha256": "585551fe1a17793d141f6bff3e595e63151e867a53353991c3c9891facc72377",
+    "baseline": [["1", 8], ["2", 13], ["3", 14], ["4", 14], ["5", 23], ["6", 23], ["7", 24], ["8", 29], ["9", 33], ["10", 35], ["11", 45], ["12", 47], ["13", 48], ["14", 57], ["15", 64], ["16", 67], ["17", 68], ["18", 82], ["19", 84], ["20", 84], ["21", 88]],
+    "shapes": [["1", 8, 56, 728], ["2", 13, 12, 48], ["3", 14, 17, 68], ["4", 14, 8, 24], ["5", 23, 16, 176], ["6", 23, 6, 18], ["8", 29, 18, 180], ["9", 33, 4, 52], ["10", 35, 20, 140], ["11", 45, 25, 75], ["12", 47, 27, 81], ["13", 48, 3, 3], ["14", 57, 20, 80], ["15", 64, 33, 165], ["16", 67, 45, 450], ["17", 68, 18, 90], ["21", 88, 6, 84]]
+  },
+  {
+    "path": "papers_audit/c6_two_in_one_acl.pdf",
+    "anchors": [
+      ["1", 3, [[1, 2, "SST-2 / Accuracy", "91.44 ±0.52"], [3, 7, "STS-B / Pearson corr.", "NaN"], [9, 10, "MNLI / Mismatch acc.", "84.77 0.41"], [11, 7, "STS-B / Pearson corr.", "-0.50 ±2.08"]]],
+      ["2", 4, [[5, 1, "Model", "M-BART (small dataset)"], [6, 1, "Model", "+Flow"], [6, 9, "DE-EN / Time (min)", "96 ±1"]]],
+      ["4", 8, [[1, 2, "SST-2 / I1(↑)", "0.91 ±0.01"], [3, 5, "MRPC / I2(↓)", "7e−4 ±3e−4"], [14, 2, "RTE / I1(↑)", "0.92 ±0.01"], [39, 7, "QQP / I2(↓)", "0.25 ±0.01"]]],
+      ["2", 13, [[2, 6, "Italian / Referendum", ".967"], [3, 4, "Spanish / Independencia", "✓"], [3, 5, "Catalan / Independencia", ""], [12, 7, "Italian / Sardines", "✓"]]],
+      ["3", 13, [[1, 7, "M-BERT / +best_feats", ".636 (↓.014)"], [2, 7, "M-BERT / +best_feats", ".533 (↑.022)"], [4, 2, "target", "Independencia"], [6, 1, "language", "Italian"]]]
+    ],
+    "sha256": "db8d85dd13a0816b023afd250ead5e37fa3f297605b0d5cf061daa5ec7ffab14",
+    "baseline": [["1", 3], ["2", 4], ["3", 4], ["4", 8], ["5", 9], ["1", 11], ["2", 13], ["3", 13]],
+    "shapes": [["1", 3, 13, 143], ["2", 4, 6, 54], ["3", 4, 4, 20], ["4", 8, 39, 273], ["5", 9, 6, 42], ["1", 11, 6, 60], ["2", 13, 12, 84], ["3", 13, 6, 42]]
+  },
+  {
+    "path": "papers_audit/c8_arxiv_cjk.pdf",
+    "sha256": "d9e3bb8d47ded5517292abd9aae471bc89bbaf6c22dadbc3f8316acfce47f6c6",
+    "baseline": [["1", 4], ["2", 6], ["3", 7], ["4", 8], ["5", 8]],
+    "shapes": [["1", 4, 1, 1], ["2", 6, 25, 480], ["3", 7, 4, 20], ["4", 8, 20, 300], ["5", 8, 17, 170]]
+  }
+]

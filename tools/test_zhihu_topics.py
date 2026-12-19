@@ -1,10 +1,58 @@
+import json
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import zhihu
+import llm
+
+
+class ZhihuSettingsTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = str(Path(tmp.name) / 'settings.json')
+        for context in (patch.object(llm, 'SETTINGS_PATH', self.path),
+                        patch.object(llm, '_SETTINGS', None),
+                        patch.object(llm, '_load_dotenv'),
+                        patch.dict(os.environ, {}, clear=True)):
+            context.start()
+            self.addCleanup(context.stop)
+
+    def test_secret_precedence_and_search(self):
+        self.assertEqual(llm.settings_info()['zhihu_secret_source'], 'none')
+        os.environ['ZHIHU_ACCESS_SECRET'] = 'env-example'
+        self.assertEqual(llm.settings_info()['zhihu_secret_source'], 'env')
+        llm.save_settings({'zhihu_access_secret': ' local-example '})
+        llm._SETTINGS = None
+        llm.save_settings({'model': 'test-model'})
+        info = llm.settings_info()
+        self.assertEqual(info['zhihu_secret_source'], 'settings')
+        self.assertNotIn('local-example', json.dumps(info))
+        self.assertNotIn('local-example', json.dumps(zhihu.quota_hint()))
+        with patch.object(zhihu.urllib.request, 'urlopen') as send:
+            send.return_value.__enter__.return_value.read.return_value = b'{"Code":0}'
+            self.assertEqual(zhihu.search('example'), ([], None))
+            self.assertEqual(send.call_args.args[0].get_header('Authorization'), 'Bearer local-example')
+        llm.save_settings({'zhihu_access_secret': ''})
+        self.assertEqual(llm.zhihu_access_secret(), 'env-example')
+        self.assertEqual(llm.config()['model'], 'test-model')
+        del os.environ['ZHIHU_ACCESS_SECRET']
+        with patch.object(zhihu.urllib.request, 'urlopen') as send:
+            self.assertEqual(zhihu.search('example')[1][0], 'nokey')
+            send.assert_not_called()
+
+    def test_invalid_secret_or_failed_write_keeps_previous_setting(self):
+        llm.save_settings({'zhihu_access_secret': 'previous'})
+        with self.assertRaises(ValueError):
+            llm.save_settings({'zhihu_access_secret': 'Bearer invalid'})
+        with patch.object(llm.os, 'replace', side_effect=OSError('write failed')), self.assertRaises(OSError):
+            llm.save_settings({'zhihu_access_secret': 'replacement'})
+        self.assertEqual(llm.zhihu_access_secret(), 'previous')
 
 
 class DiscussionTests(unittest.TestCase):

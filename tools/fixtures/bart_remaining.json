@@ -1,0 +1,162 @@
+[
+  {
+    "number": "1",
+    "header": [
+      "Model",
+      "SQuAD 1.1\nF1",
+      "MNLI\nAcc",
+      "ELI5\nPPL",
+      "XSum\nPPL",
+      "ConvAI2\nPPL",
+      "CNN/DM\nPPL"
+    ],
+    "rows": [
+      [
+        "BERT Base (Devlin et al., 2019)",
+        "88.5",
+        "84.3",
+        "-",
+        "-",
+        "-",
+        "-"
+      ],
+      [
+        "Masked Language Model",
+        "90.0",
+        "83.5",
+        "24.77",
+        "7.87",
+        "12.59",
+        "7.06"
+      ],
+      [
+        "Masked Seq2seq",
+        "87.0",
+        "82.1",
+        "23.40",
+        "6.80",
+        "11.43",
+        "6.19"
+      ],
+      [
+        "Language Model",
+        "76.7",
+        "80.1",
+        "21.40",
+        "7.00",
+        "11.51",
+        "6.56"
+      ],
+      [
+        "Permuted Language Model",
+        "89.1",
+        "83.7",
+        "24.03",
+        "7.69",
+        "12.23",
+        "6.96"
+      ],
+      [
+        "Multitask Masked Language Model",
+        "89.2",
+        "82.4",
+        "23.73",
+        "7.50",
+        "12.39",
+        "6.74"
+      ],
+      [
+        "BART Base",
+        "",
+        "",
+        "",
+        "",
+        "",
+        ""
+      ],
+      [
+        "w/ Token Masking",
+        "90.4",
+        "84.1",
+        "25.05",
+        "7.08",
+        "11.73",
+        "6.10"
+      ],
+      [
+        "w/ Token Deletion",
+        "90.4",
+        "84.1",
+        "24.61",
+        "6.90",
+        "11.46",
+        "5.87"
+      ],
+      [
+        "w/ Text Inﬁlling",
+        "90.8",
+        "84.0",
+        "24.26",
+        "6.61",
+        "11.05",
+        "5.83"
+      ],
+      [
+        "w/ Document Rotation",
+        "77.2",
+        "75.3",
+        "53.69",
+        "17.14",
+        "19.87",
+        "10.59"
+      ],
+      [
+        "w/ Sentence Shufﬂing",
+        "85.4",
+        "81.5",
+        "41.87",
+        "10.93",
+        "16.67",
+        "7.89"
+      ],
+      [
+        "w/ Text Inﬁlling + Sentence Shufﬂing",
+        "90.8",
+        "83.8",
+        "24.17",
+        "6.62",
+        "11.12",
+        "5.41"
+      ]
+    ]
+  },
+  {
+    "number": "9",
+    "header": [
+      "Source Document (abbreviated)",
+      "BART Summary"
+    ],
+    "rows": [
+      [
+        "The researchers examined three types of coral in reefs off the\ncoast of Fiji ... The researchers found when ﬁsh were plentiful,\nthey would eat algae and seaweed off the corals, which appeared\nto leave them more resistant to the bacterium Vibrio coralliilyti-\ncus, a bacterium associated with bleaching. The researchers sug-\ngested the algae, like warming temperatures, might render the\ncorals’ chemical defenses less effective, and the ﬁsh were pro-\ntecting the coral by removing the algae.",
+        "Fisheries off the coast of Fiji are protect-\ning coral reefs from the effects of global\nwarming, according to a study in the jour-\nnal Science."
+      ],
+      [
+        "Sacoolas, who has immunity as a diplomat’s wife, was involved\nin a trafﬁc collision ... Prime Minister Johnson was questioned\nabout the case while speaking to the press at a hospital in Wat-\nford. He said, “I hope that Anne Sacoolas will come back ...\nif we can’t resolve it then of course I will be raising it myself\npersonally with the White House.”",
+        "Boris Johnson has said he will raise the is-\nsue of US diplomat Anne Sacoolas’ diplo-\nmatic immunity with the White House."
+      ],
+      [
+        "According to Syrian state media, government forces began de-\nploying into previously SDF controlled territory yesterday. ...\nOn October 6, US President Donald Trump and Turkish Presi-\ndent Recep Tayyip Erdoan spoke on the phone. Then both na-\ntions issued statements speaking of an imminent incursion into\nnortheast Syria ... . On Wednesday, Turkey began a military\noffensive with airstrikes followed by a ground invasion.",
+        "Syrian government forces have entered\nterritory held by the US-backed Syrian\nDemocratic Forces (SDF) in response to\nTurkey’s incursion into the region."
+      ],
+      [
+        "This is the ﬁrst time anyone has been recorded to run a full\nmarathon of 42.195 kilometers (approximately 26 miles) under\nthis pursued landmark time. It was not, however, an ofﬁcially\nsanctioned world record, as it was not an ”open race” of the\nIAAF. His time was 1 hour 59 minutes 40.2 seconds. Kipchoge\nran in Vienna, Austria. It was an event speciﬁcally designed to\nhelp Kipchoge break the two hour barrier.",
+        "Kenyan runner Eliud Kipchoge has run a\nmarathon in less than two hours."
+      ],
+      [
+        "PG&E stated it scheduled the blackouts in response to forecasts\nfor high winds amid dry conditions. The aim is to reduce the risk\nof wildﬁres. Nearly 800 thousand customers were scheduled to\nbe affected by the shutoffs which were expected to last through\nat least midday tomorrow.",
+        "Power has been turned off to millions of\ncustomers in California as part of a power\nshutoff plan."
+      ]
+    ]
+  }
+]

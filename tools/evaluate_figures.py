@@ -1,4 +1,4 @@
-"""固定图表样本：默认只验证PDF和选区；--live 才调用视觉模型。"""
+"""Validate fixed figure samples and optionally run live vision explanations."""
 import argparse
 import datetime
 import hashlib
@@ -57,7 +57,7 @@ def main():
             response = figure.explain(str(path),parsed,{'page':sample['page'],'bounds':bounds,'context':context})
             row.update(status='model_returned',response=response)
         results.append(row)
-        # 每个样本完成即保存，后续失败时仍可查到前面的结果；不写应用书库。
+        # Save results incrementally without writing to the app store.
         target.write_text(json.dumps(results,ensure_ascii=False,indent=2),encoding='utf-8')
         print(sample['id'],row['status'],flush=True)
     print('Results:',target)
