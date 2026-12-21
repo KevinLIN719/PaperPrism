@@ -8,8 +8,9 @@ globalThis.readerLayout=(()=>{
   secondary.id='layout-secondary';
   secondary.innerHTML='<div id="layout-secondary-tabs"></div>';
   panel.append(secondary);
+  const storageKey=globalThis.StudyOneWorkspace ? globalThis.StudyOneWorkspace.storageKey('layout','v1') : core.key;
   let data,readFailed=false;
-  try{data=core.decode(localStorage.getItem(core.key));}
+  try{data=core.decode(localStorage.getItem(storageKey) ?? (storageKey!==core.key ? localStorage.getItem(core.key) : null));}
   catch{data=core.decode(null);readFailed=true;}
   let temporary=null,active={},groups,wide;
   ReadingTheme.apply(data.current.appearance);
@@ -99,7 +100,7 @@ globalThis.readerLayout=(()=>{
   function apply(next){
     const normalized=core.decode(JSON.stringify(next));
     const restoreCenter=preserveReaderCenter();
-    localStorage.setItem(core.key,JSON.stringify(normalized));
+    localStorage.setItem(storageKey,JSON.stringify(normalized));
     data=normalized;
     ReadingTheme.apply(data.current.appearance);
     readFailed=false;

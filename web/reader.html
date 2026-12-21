@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>PaperPrism · 原版式阅读（预览）</title>
+<title>StudyOne · 学习工作区</title>
 <script src="/vendor/pdf.min.js"></script>
 <link rel="stylesheet" href="/vendor/katex/katex.min.css">
 <link rel="stylesheet" href="/reading-editor.css">
@@ -144,6 +144,7 @@
   #panel h3 { font-size: 13px; letter-spacing: .5px; margin: 0; padding: 14px 16px 10px; color: var(--muted); font-weight: 600; }
   #panel .body { padding: 0 16px 20px; overflow: auto; font-size: 13px; line-height: 1.7; flex: 1; min-height: 120px; }
   .hint { color: var(--muted); font-size: 12px; }
+  .hint:empty { display: none; }
   .explanation-note { color: #999; font-size: .875em; }
   #layoutwarn {
     margin: 0 0 10px; padding: 8px 12px; font-size: 12.5px; line-height: 1.6;
@@ -404,6 +405,15 @@
 <link rel="stylesheet" href="/reader-minimal.css">
 <link rel="stylesheet" href="/reading-layout.css">
 <link rel="stylesheet" href="/reading-theme.css">
+<link rel="stylesheet" href="/studyone-shell.css">
+<link rel="stylesheet" href="/settings-center.css">
+<style>
+.s1-reader-nav { display:inline-flex; align-items:center; gap:2px; border:1px solid var(--line); padding:1px; }
+.s1-rnav-link { padding:3px 8px; text-decoration:none; color:var(--muted); font-size:12.5px; }
+.s1-rnav-link:hover { color:var(--ink); background:var(--button-soft); }
+.s1-rnav-link[aria-current="page"] { color:var(--ink); background:var(--button-soft); font-weight:600; }
+body[data-workspace="books"] :is(#zh-drawer, #repro-workbench, .overview-goal, #paper-compare-btn) { display:none !important; }
+</style>
 </head>
 <body>
 
@@ -414,12 +424,13 @@
 <div id="stage">
   <div id="bar">
     <details id="brand-menu">
-      <summary class="brand" aria-label="PaperPrism 菜单">PaperPrism <span aria-hidden="true">⌄</span></summary>
+      <summary class="brand" aria-label="StudyOne 菜单">StudyOne <span aria-hidden="true">⌄</span></summary>
       <div id="brand-menu-panel">
         <button id="delete-paper" title="删除列表中选中的PDF，可选择保留阅读记录" aria-label="删除论文">删除论文</button>
         <button id="setbtn" title="配置正文模型、视觉模型和知乎密钥">设置</button>
       </div>
     </details>
+    <a href="/study.html" target="_blank" rel="noopener" style="color:inherit" hidden>Tutor 学习</a>
     <select id="pick"></select>
     <button id="go">解析</button>
     <button id="zout">−</button>
@@ -429,10 +440,10 @@
     <button id="forget" title="重新生成当前论文的摘要与模型批注，保留个人阅读记录">重算摘要与批注</button>
     <button id="layout-open" aria-haspopup="dialog" title="自定义工作区布局"><svg width="15" height="14" viewBox="0 0 16 14" fill="none" stroke="currentColor" aria-hidden="true"><rect x="1" y="1" width="14" height="12" rx="1"/><path d="M6 1v12M6 6h9"/></svg>布局</button>
     <select id="layout-more" aria-label="临时打开已隐藏模块" hidden></select>
-    <div id="bar-meta"><span id="stats">原版式 · 段落可点</span>
+    <div id="bar-meta"><span id="stats"></span>
     <span id="usage"></span></div>
   </div>
-  <div id="scroll"><div id="demostrip" hidden>这是一台<b>演示实例</b>：你上传的 PDF 会留在这台服务器上，仅供评审试用。正式形态在本机运行，PDF 不上传；正文分析发送文本，图表解读发送所选截图及相关文本。</div><div id="layoutwarn" hidden></div><div id="pages"><p class="hint" style="padding:24px">选一篇 PDF，点「解析」。这一版保留论文原版式，段落变成可点的热区。</p></div></div>
+  <div id="scroll"><div id="demostrip" hidden>这是一台<b>演示实例</b>：你上传的 PDF 会留在这台服务器上，仅供评审试用。正式形态在本机运行，PDF 不上传；正文分析发送文本，图表解读发送所选截图及相关文本。</div><div id="layoutwarn" hidden></div><div id="pages"><p class="hint" style="padding:24px">选择 PDF 并点击「解析」</p></div></div>
 </div>
 
 <dialog id="delete-paper-dialog" style="max-width:430px;border:1px solid var(--line);border-radius:12px;padding:24px;background:#fffdf9;color:var(--ink)">
@@ -464,14 +475,13 @@
     <div id="sumcard"></div>
     <div id="terms">
       <details id="term-drawer"><summary>术语表<span id="termcount"></span></summary>
-      <p class="hint">悬停查看解释，点击定位原文。</p>
       <div class="tchips" id="tchips"></div>
       <div id="termdef"></div>
       </details>
     </div>
     <details id="zh-drawer" class="panel-drawer">
       <summary>拓展阅读 · 知乎 <span class="n" id="nzh"></span></summary>
-      <p class="hint" id="zhhint">打开论文后可查看相关讨论。外部观点请与论文原文分开核对。</p>
+      <p class="hint" id="zhhint"></p>
       <div id="zhihucard"></div>
     </details>
     <div class="summary-actions"><button id="sum" title="重新生成摘要、主张和术语，会产生一次模型调用">重跑摘要</button></div>
@@ -487,8 +497,7 @@
       <summary>全文路线<span id="route-total" class="hint"></span></summary>
       <div id="legend" class="legend" style="display:none"></div>
       <div class="body" id="rbody">
-      <p class="hint" id="rhint">打开一篇论文后，这里会按原文顺序把每一段串成一条路线：
-        章节 → 段落，每段一句概要，颜色是它在全文里扮演的角色。点一行跳到对应的原文。</p>
+      <p class="hint" id="rhint"></p>
       </div>
     </details>
       <div id="task-guide"></div>
@@ -508,18 +517,17 @@
 
   <div id="parapane" class="pane">
     <div class="body" id="pbody">
-      <p class="hint">点原文里的任意一段，这里显示它的锚点和批注。</p>
-      <div class="todo">点任意一段，这里会显示：这段话在说什么、读它要抓什么、以及本段主张。</div>
+      <p class="hint">点击段落查看</p>
     </div>
   </div>
 
   <div id="askbox" class="pane">
     <div class="body" style="padding-top:14px">
       <div id="ask-scope" class="hint"></div>
-      <textarea id="askq" placeholder="追问这篇论文（选中某段再问，会带着那段原文）：例如「它和 baseline 差在哪」"></textarea>
+      <textarea id="askq" placeholder="输入关于本文的问题…"></textarea>
       <div id="askrow">
         <button id="askgo">问</button>
-        <span id="askhint">材料 = 选中段 + 问题相关原文选段</span>
+        <span id="askhint"></span>
       </div>
       <div id="askhist"></div>
     </div>
@@ -527,11 +535,9 @@
 
   <div id="figurepane" class="pane"><div class="body" style="padding-top:14px">
     <div id="catalogue-anchor"></div>
-    <p class="hint">使用「区域解读」在单页框选图、表或公式。Esc 退出。</p>
-    <p id="figure-status" class="hint" role="status">尚未选择区域。</p>
+    <p id="figure-status" class="hint" role="status"></p>
     <img id="figure-preview" alt="选区预览" hidden>
     <p><button id="figure-explain" hidden>解读图表</button> <button id="equation-manual" hidden>公式 LaTeX 与释义</button> <button id="table-manual" hidden>读取表格</button> <button id="figure-return" hidden>回到原图</button> <button id="figure-clear" hidden>清除选区</button></p>
-    <p class="hint">点击解读后，选区截图与相关正文会发送给配置的视觉模型。解读记录保存到本地书库，仅保留选区坐标与文字，不保存截图。</p>
     <div id="figure-result" aria-live="polite"></div>
     <h3>图表解读记录</h3><div id="figure-history"></div>
   </div></div>
@@ -560,7 +566,8 @@
 
 <div id="setmask" class="setmask"><div class="setbox" role="dialog" aria-label="模型与知乎设置">
   <div class="seth"><b>模型与知乎设置</b><span id="setclose" class="setx" title="关闭">✕</span></div>
-  <p class="sethint">默认走 DeepSeek。想换厂商就先选个预设，再按你账号里实际的模型名核对一遍。保存后立刻生效，不用重启。</p>
+  <label class="setrow"><span>正文来源</span><select id="provider"><option value="api">兼容 API</option><option value="app">ChatGPT · Codex App Server</option><option value="cli">ChatGPT · Codex CLI</option></select></label>
+  <p class="sethint">Codex 使用本机 ChatGPT 登录，内容会发往云端并消耗额度。以下 API 配置保留，图表解读仍可能产生 API 费用。</p>
   <label class="setrow"><span>预设</span><select id="setpreset"></select></label>
   <label class="setrow"><span>接口地址</span><input id="setbase" type="text" spellcheck="false" placeholder="https://api.deepseek.com/v1"></label>
   <label class="setrow"><span>模型名</span><input id="setmodel" type="text" spellcheck="false" placeholder="deepseek-chat"></label>
@@ -580,13 +587,22 @@
   </details>
   <p class="setmeta" id="setmeta"></p>
   <div class="setacts">
-    <button id="settest">测试模型连接</button>
+    <button id="settest">测试已保存的模型</button>
     <button id="setsave" class="primary">保存</button>
     <span id="setstat" class="setstat"></span>
   </div>
 </div></div>
 
+<script src="/studyone-shell.js"></script>
+<script src="/studyone-mascot.js"></script>
+<script src="/settings-center.js"></script>
+<script src="/studyone-voice.js"></script>
+<script src="/studyone-workspace.js"></script>
 <script>
+if (globalThis.StudyOneWorkspace) {
+  StudyOneWorkspace.installFetchBridge();
+  StudyOneWorkspace.mountWorkspaceChrome();
+}
 const $ = (s) => document.querySelector(s);
 const pagesEl = $("#pages");
 const statsEl = $("#stats");
@@ -600,16 +616,34 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = "/vendor/pdf.worker.min.js";
 async function loadList() {
   const r = await fetch("/api/papers");
   const d = await r.json();
+  const rows = d.papers || d.documents || [];
   const pick = $("#pick");
   pick.innerHTML = "";
-  d.papers.forEach((p) => {
+  if (!rows.length) {
+    const empty = document.createElement("option");
+    empty.value = "";
+    empty.textContent = "暂无文档 · 拖入 PDF 或在 StudyOne 菜单从旧库复制";
+    pick.appendChild(empty);
+    return;
+  }
+  rows.forEach((p) => {
+    if (globalThis.StudyOneWorkspace && p.doc_id) StudyOneWorkspace.rememberDocument(p);
     const o = document.createElement("option");
     o.value = p.path;
+    if (p.doc_id) o.dataset.docId = p.doc_id;
     const c = p.cached;
     const mark = c ? ` ✓ ${c.annots} 段批注${c.notes ? ` · ${c.notes} 条笔记` : ""}${c.asks ? ` · ${c.asks} 问` : ""}` : "";
     o.textContent = `${p.name} · ${p.kb} KB${mark}`;
     pick.appendChild(o);
   });
+  const wantDoc = globalThis.StudyOneWorkspace?.initialDocId?.();
+  if (wantDoc && !state.path) {
+    const match = rows.find((p) => p.doc_id === wantDoc || p.sha === wantDoc);
+    if (match) {
+      pick.value = match.path;
+      void run();
+    }
+  }
 }
 
 async function importPdf(file) {
@@ -868,7 +902,7 @@ async function openSelectedPaper() {
   state.paras = []; state.sel = -1; state.doc = null; state.sha = "";
   state.summary = null; state.annots = {}; state.notes = []; state.asks = []; state.entries = [];
   if (typeof resetNotebook === "function") resetNotebook();
-  $('#pbody').innerHTML = '<p class="hint">打开论文后请选择段落。</p>';
+  $('#pbody').innerHTML = '<p class="hint">点击段落查看</p>';
   $('#askq').value = questionDrafts.get(path) || '';
   $('#askgo').disabled = true; $('#sum').disabled = true;
   $('#sumcard').innerHTML = ''; renderAsks();
@@ -918,7 +952,7 @@ async function openSelectedPaper() {
 async function restoreBundle(b, openToken = state.annoToken, fresh = false) {
   const path = state.path;
   const parse = b.parse || {};
-  BookMode.prepare(path, parse);
+  BookMode.prepare(path, parse, b.book_progress || null);
   syncReaderMode();
   state.paras = normalizeRects(parse.paras || []);
   state.parseVersion = parse.parse_version || null;
@@ -928,7 +962,8 @@ async function restoreBundle(b, openToken = state.annoToken, fresh = false) {
   state.fromCache = !fresh;
 
   const pdfRel = state.path.replace(/^papers\//, "").split("/").map(encodeURIComponent).join("/");
-  await renderPdf("/pdf/" + pdfRel, openToken);
+  const pdfTarget = globalThis.StudyOneWorkspace ? StudyOneWorkspace.pdfUrl(state.path, state.sha) : ("/pdf/" + pdfRel);
+  await renderPdf(pdfTarget, openToken);
   if (!currentSession(path, openToken)) return;
 
   figureRecords = b.figures || [];
@@ -1695,7 +1730,7 @@ function renderLegend() {
   const chip = (role, label, count) => `<button type="button" data-role="${role}" aria-pressed="${routeFilter === role}" class="${role ? 'mk-'+role : 'role-all'}${routeFilter === role ? ' on' : ''}">${label} ${count}</button>`;
   el.style.display='flex';
   el.innerHTML = '<b>段落角色</b>' + chip('', '全部', state.paras.filter(p => p.selectable !== false && p.kind === 'body').length)
-    + roles.map(r => chip(r,r,seen[r])).join('') + '<span class="lg-hint">点击筛选，颜色对应原文页边标记</span>';
+    + roles.map(r => chip(r,r,seen[r])).join('');
   el.querySelectorAll('button').forEach(button => button.onclick = () => {
     routeFilter = button.dataset.role;
     renderRoute();
@@ -1748,7 +1783,7 @@ function renderRoute() {
   if (nrt) nrt.textContent = total ? ' · '+total : "";
   $("#route-total").textContent = total ? `（${total} 段）` : "";
   if (!total) {
-    box.innerHTML = '<p class="hint" style="padding:8px 2px">还没有逐段批注。等「本段」里的批注跑完，这条路会自动出现。</p>';
+    box.innerHTML = '<p class="hint" style="padding:8px 2px">暂无逐段批注</p>';
     return;
   }
 
@@ -1964,8 +1999,8 @@ function renderSummary(s, meta) {
     <div class="sumhead"><span class="badge ${cls}">${escapeHtml(s.worth_reading)}</span><span class="why">${escapeHtml(s.why)}</span></div>
     ${s.auto_review?.overview_from_claims ? '<p class="hint">已确认要点</p>' : ''}
     <ol class="tldr">${s.tl_dr.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ol>
-    <p class="hint">核心主张（点击核对原文）</p>
-    <div class="claims">${claims.slice(0,2).join('') || '<p class="hint">本次未保留足够有据的核心主张，可先按路线阅读。</p>'}</div>
+    <p class="hint">核心主张</p>
+    <div class="claims">${claims.slice(0,2).join('') || '<p class="hint">暂无核心主张</p>'}</div>
     ${claims.length > 2 ? `<details id="claims-more" ${claimsOpen ? 'open' : ''}><summary>其余 ${claims.length-2} 条主张</summary><div class="claims">${claims.slice(2).join('')}</div></details>` : ''}
     <div id="gdef" class="gdef"></div>
     <div id="annoline" class="meta"></div>
@@ -2013,13 +2048,12 @@ function renderRepro(c, meta) {
       <p><b>复现价值：${escapeHtml(c.value || "信息不足")}</b><br>${escapeHtml(c.value_why || "原文信息不足")}</p>
       <p><b>最小验证目标</b>：${escapeHtml(c.objective || "暂未明确")}</p>
       <div class="row"><span class="k">所需资源</span><span>${escapeHtml(c.cost || "论文未说明")}</span></div>
-      ${c.personal_match ? `<details open style="margin:10px 0"><summary>结合我的条件</summary><p><b>条件匹配</b><br>${escapeHtml(c.personal_match)}</p><p><b>尚需确认</b><br>${escapeHtml(c.personal_unknown)}</p><p><b>建议下一步</b><br>${escapeHtml(c.personal_next)}</p><p class="hint">依据论文与填写条件整理的建议。</p></details>` : ''}
+      ${c.personal_match ? `<details open style="margin:10px 0"><summary>结合我的条件</summary><p><b>条件匹配</b><br>${escapeHtml(c.personal_match)}</p><p><b>尚需确认</b><br>${escapeHtml(c.personal_unknown)}</p><p><b>建议下一步</b><br>${escapeHtml(c.personal_next)}</p></details>` : ''}
       <div class="row"><span class="k">代码入口</span><span>${repoLine}</span></div>
       <div class="row"><span class="k">数据／样本／材料</span><span>${ds}</span></div>
       ${risks ? `<div class="row" style="display:block"><span class="k">卡点预警</span>${risks}</div>` : ""}
       ${start}
-      ${meta.evidence_sources?.length ? `<details><summary>本次参考原文（${meta.evidence_sources.length} 段）</summary>${meta.evidence_sources.map(source=>`<p class="hint">${escapeHtml(source.categories.join('／'))}</p><button class="rk" data-i="${source.idx}">${escapeHtml(source.text)}<em>第 ${source.page} 页 · 段号 ${source.idx}</em></button>`).join('')}<p class="hint">这里只列出本次提供给评估的候选原文，未收录 ${meta.omitted_paragraphs || 0} 段。</p></details>` : ''}
-      <p class="meta" style="margin:8px 0 0">${escapeHtml(meta.model || "")} · ${meta.ms} ms · 不跑代码，只做判断</p>
+      ${meta.evidence_sources?.length ? `<details><summary>参考原文（${meta.evidence_sources.length} 段）</summary>${meta.evidence_sources.map(source=>`<p class="hint">${escapeHtml(source.categories.join('／'))}</p><button class="rk" data-i="${source.idx}">${escapeHtml(source.text)}<em>第 ${source.page} 页 · 段号 ${source.idx}</em></button>`).join('')}</details>` : ''}
     </div>`;
   card.querySelectorAll("button[data-i]").forEach((b) =>
     b.addEventListener("click", () => revealPara(Number(b.dataset.i)))
@@ -2030,7 +2064,7 @@ function showDisciplineRepro() {
   const discipline = $('#repro-discipline').value || 'general';
   const hit = (state.reproProfiles || {})[reproResourceCacheKey(discipline)];
   if (hit && hit.meta && hit.meta.version === 5) renderRepro(hit.card, hit.meta);
-  else $('#reprocard').innerHTML = '<p class="hint">选择适合论文的学科，点击评估，分别查看验证价值、所需资源与最小目标。</p>';
+  else $('#reprocard').innerHTML = '';
 }
 async function reproCheck() {
   const path = state.path, token = state.annoToken;
@@ -2313,6 +2347,7 @@ async function openSettings(zhihuOnly = false) {
     const r = await fetch("/api/settings");
     const s = await r.json();
     if (!r.ok || s.error) throw new Error(s.error || "设置读取失败");
+    $("#provider").defaultValue = $("#provider").value = s.provider || "api";
     updateZhihuSettings(s);
     if (zhihuOnly === true) $("#zhihu-secret").focus();
     $("#vision-base").value = s.vision_base || "";
@@ -2322,15 +2357,16 @@ async function openSettings(zhihuOnly = false) {
     $("#setmodel").value = s.model || "";
     $("#setkey").value = "";
     $("#setkey").type = "password";
-    $("#setkey").placeholder = s.key_set ? "已配置 " + (s.key_masked || "") + "，留空 = 不修改" : "必填（sk-...）";
+    $("#setkey").placeholder = s.key_set ? "已配置 " + (s.key_masked || "") + "，留空 = 不修改" : "仅 API 模式需要";
     renderPresets(s.base || "", s.model || "");
     for (const id of ["setbase","setmodel","vision-base","vision-model"]) {
       $("#" + id).defaultValue = $("#" + id).value;
     }
     $("#setsave").disabled = false;
-    state.modelName = s.model || "";
+    state.modelName = s.provider && s.provider !== "api" ? "codex-" + s.provider : s.model || "";
     const src = { settings: "界面里设的", env: "取自 .env", default: "默认值" };
     $("#setmeta").innerHTML =
+      s.provider && s.provider !== "api" ? "当前正文使用 " + escapeHtml(state.modelName) + " · ChatGPT 订阅额度由 Codex 管理" :
       "当前生效：<b>" + escapeHtml(s.model || "") + "</b> @ " + escapeHtml(s.base || "") +
       "（模型" + (src[s.model_source] || "") + " · 地址" + (src[s.base_source] || "") +
       " · 密钥" + (src[s.key_source] || "") + "）" +
@@ -2348,6 +2384,7 @@ function closeSettings() {
 
 async function saveSettings() {
   const body = {};
+  if ($("#provider").value !== $("#provider").defaultValue) body.provider = $("#provider").value;
   const fields = {setbase:"base", setmodel:"model", "vision-base":"vision_base", "vision-model":"vision_model"};
   for (const [id, key] of Object.entries(fields)) {
     const field = $("#" + id);
@@ -2368,13 +2405,15 @@ async function saveSettings() {
     const s = await r.json();
     if (!r.ok || s.error) throw new Error(s.error || "保存失败");
     updateZhihuSettings(s);
+    $("#provider").defaultValue = s.provider || "api";
     for (const [id, key] of Object.entries(fields)) {
       if (key in body) $("#" + id).defaultValue = body[key];
     }
-    state.modelName = s.model || "";
+    state.modelName = s.provider && s.provider !== "api" ? "codex-" + s.provider : s.model || "";
     $("#setkey").value = "";
-    $("#setkey").placeholder = s.key_set ? "已配置 " + (s.key_masked || "") + "，留空 = 不修改" : "必填（sk-...）";
+    $("#setkey").placeholder = s.key_set ? "已配置 " + (s.key_masked || "") + "，留空 = 不修改" : "仅 API 模式需要";
     $("#vision-key").value = "";
+    $("#setmeta").textContent = "当前正文使用 " + state.modelName;
     $("#setstat").textContent = "已保存，新请求立即用新配置";
   } catch (err) {
     $("#setstat").textContent = "保存失败：" + String(err.message || err);
@@ -2421,6 +2460,7 @@ async function initDemo() {
 }
 
 window.addEventListener('DOMContentLoaded', () => {
+  if (globalThis.StudyOneWorkspace) StudyOneWorkspace.mountWorkspaceChrome();
   loadList();
   bindDrop();
   initDemo();

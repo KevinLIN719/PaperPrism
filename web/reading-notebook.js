@@ -46,12 +46,12 @@ function clearParagraphSelection() {
   noteEditor = null;
   state.sel = -1;
   document.querySelectorAll('.hit.on').forEach(el=>el.classList.remove('on'));
-  $('#pbody').innerHTML = '<p class="hint">选择原文段落后，可在这里阅读和批注。</p>';
+  $('#pbody').innerHTML = '<p class="hint">点击段落查看</p>';
 }
 function updateAskScope() {
   const root = $('#ask-scope'), p = state.paras[state.sel];
-  root.textContent = p ? '引用第 '+p.page+' 页 · '+p.text.slice(0,55) : '根据问题检索本篇原文选段';
-  if (!$('#askq').disabled) $('#askhint').textContent = p ? '选中段落和相关原文将随问题发送' : '根据问题检索相关原文';
+  root.textContent = p ? '引用第 '+p.page+' 页 · '+p.text.slice(0,55) : '';
+  if (!$('#askq').disabled) $('#askhint').textContent = '';
   if (p) {
     const clear = document.createElement('button');
     clear.textContent = '取消选段';

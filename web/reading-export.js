@@ -196,7 +196,7 @@ exportSave.onclick=()=>{
   const title=state.path.split('/').pop().replace(/\.pdf$/i,'');
   const doc=selectedExport(title);
   const html=exportFormat.value==='html';
-  const form=document.createElement('form');form.method='POST';form.action='/api/export-notes';form.hidden=true;
+  const form=document.createElement('form');form.method='POST';form.action=globalThis.StudyOneWorkspace ? globalThis.StudyOneWorkspace.apiUrl('/api/export-notes') : '/api/export-notes';form.hidden=true;
   for(const [name,value] of [['name',title+'-阅读笔记.'+(html ? 'html' : 'md')],['content',html ? readingExportHTML(doc) : readingExportMarkdown(doc)]]) {
     const field=document.createElement('input');field.type='hidden';field.name=name;field.value=value;form.appendChild(field);
   }

@@ -173,10 +173,20 @@ const BookMode = (() => {
   }
 
   function save() {
+    const payload = {
+      mode: session.mode,
+      completed: [...session.completed],
+      recaps: session.recaps || {},
+    };
+    let ok = false;
     try {
-      localStorage.setItem(session.key, JSON.stringify({ mode: session.mode, completed: [...session.completed] }));
-      return true;
-    } catch { return false; }
+      localStorage.setItem(session.key, JSON.stringify(payload));
+      ok = true;
+    } catch { ok = false; }
+    if (globalThis.StudyOneWorkspace?.isBooks?.() && typeof saveStore === 'function' && state?.path) {
+      void saveStore({ book_progress: payload }, state.path);
+    }
+    return ok;
   }
 
   function active() { return session?.mode === 'book'; }
@@ -197,15 +207,36 @@ const BookMode = (() => {
     view?.route.replaceChildren();
   }
 
-  function prepare(path, parse = {}) {
-    const key = `paperprism-book:${state.sha || path}`;
-    const stored = read(key);
+  function sanitizeRecaps(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (typeof k !== 'string' || !v || typeof v !== 'object') continue;
+      const pages = Array.isArray(v.evidence_pages)
+        ? [...new Set(v.evidence_pages.map(Number).filter(n => Number.isInteger(n) && n > 0))].sort((a, b) => a - b)
+        : [];
+      out[k] = {
+        summary: typeof v.summary === 'string' ? v.summary.slice(0, 6000) : '',
+        recap: typeof v.recap === 'string' ? v.recap.slice(0, 8000) : '',
+        evidence_pages: pages.slice(0, 30),
+        updated_at: Number(v.updated_at) || 0,
+      };
+    }
+    return out;
+  }
+
+  function prepare(path, parse = {}, persisted = null) {
+    const ws = globalThis.StudyOneWorkspace;
+    const key = ws ? ws.storageKey('book', state.sha || path) : `paperprism-book:${state.sha || path}`;
+    const stored = persisted && typeof persisted === 'object' ? persisted : read(key);
     const scanned = Boolean(parse.ocr_book || parse.reading_mode === 'scan');
+    const forceBook = Boolean(ws?.isBooks?.());
     session = {
       key, parse, scan: scanned, ready: false,
       mode: ['book', 'standard'].includes(stored?.mode) ? stored.mode :
-        (scanned || parse.reading_mode === 'book' || detectedBook(parse.book_outline) ? 'book' : 'standard'),
+        (forceBook || scanned || parse.reading_mode === 'book' || detectedBook(parse.book_outline) ? 'book' : 'standard'),
       completed: new Set(Array.isArray(stored?.completed) ? stored.completed.filter(id => typeof id === 'string') : []),
+      recaps: sanitizeRecaps(stored?.recaps),
     };
     applyMode();
   }
@@ -301,6 +332,7 @@ const BookMode = (() => {
       study.append(element('p', `学完「${node.title}」后，试着复述一个有原文依据的例子，并标出它的所在页。`));
     }
     chapter.append(study);
+    chapter.append(renderChapterRecap(node));
     const exercises = node.children.filter(child => exerciseTitle.test(topicTitle(child.title)));
     if (exercises.length) {
       const practice = element('ul', '', 'book-topics');
@@ -312,6 +344,135 @@ const BookMode = (() => {
       chapter.append(element('h5', '本章练习'), practice);
     }
     return chapter;
+  }
+
+  function chapterEndPage(node) {
+    const studyList = session?.catalog?.study || [];
+    const next = studyList.find(other => other !== node && other.page > node.page);
+    return next ? next.page - 1 : (state?.doc?.numPages || node.page);
+  }
+
+  function getChapterRecap(node) {
+    const key = chapterKey(node);
+    const existing = session?.recaps?.[key];
+    return existing || { summary: '', recap: '', evidence_pages: [node.page], updated_at: 0 };
+  }
+
+  function saveChapterRecap(node, update) {
+    const key = chapterKey(node);
+    const prev = getChapterRecap(node);
+    const pages = Array.isArray(update.evidence_pages)
+      ? [...new Set(update.evidence_pages.map(Number).filter(n => Number.isInteger(n) && n > 0))].sort((a, b) => a - b)
+      : prev.evidence_pages;
+    session.recaps = session.recaps || {};
+    session.recaps[key] = {
+      summary: typeof update.summary === 'string' ? update.summary.slice(0, 6000) : prev.summary,
+      recap: typeof update.recap === 'string' ? update.recap.slice(0, 8000) : prev.recap,
+      evidence_pages: pages.length ? pages.slice(0, 30) : [node.page],
+      updated_at: Date.now(),
+    };
+    return save();
+  }
+
+  function renderChapterRecap(node) {
+    const box = element('section', '', 'book-recap-card');
+    const data = getChapterRecap(node);
+    const startP = node.page;
+    const endP = chapterEndPage(node);
+
+    // Auto-discover evidence pages from notes/entries within this chapter range
+    const discovered = new Set(data.evidence_pages && data.evidence_pages.length ? data.evidence_pages : [startP]);
+    for (const item of [...(state?.notes || []), ...(state?.entries || [])]) {
+      const p = Number(item?.page);
+      if (Number.isInteger(p) && p >= startP && p <= endP) discovered.add(p);
+    }
+    let evidencePages = [...discovered].sort((a, b) => a - b);
+
+    const head = element('div', '', 'book-recap-head');
+    head.append(element('strong', '本章小结与复述'));
+    const stat = element('small', data.updated_at ? '已保存' : '', 'book-save-status');
+    stat.setAttribute('role', 'status');
+    head.append(stat);
+    box.append(head);
+
+    const evRow = element('div', '', 'book-recap-evidence');
+    function renderEvidenceChips() {
+      evRow.replaceChildren(element('span', '原文证据页：', 'book-recap-label'));
+      for (const p of evidencePages) {
+        evRow.append(jump(p, `第 ${p} 页`, 'book-ev-chip'));
+      }
+      const pinBtn = element('button', '+ 标记当前页', 'book-ev-add');
+      pinBtn.type = 'button';
+      pinBtn.onclick = () => {
+        const cur = typeof currentReadingPage === 'function' ? currentReadingPage() : startP;
+        if (Number.isInteger(cur) && cur > 0 && !evidencePages.includes(cur)) {
+          evidencePages = [...evidencePages, cur].sort((a, b) => a - b);
+          renderEvidenceChips();
+          stat.textContent = `已标记第 ${cur} 页（点击保存持久化）`;
+        }
+      };
+      evRow.append(pinBtn);
+    }
+    renderEvidenceChips();
+    box.append(evRow);
+
+    const sumLabel = element('label', '核心概念 / 公式小结', 'book-recap-field');
+    const sumInput = element('textarea');
+    sumInput.id = 's1-chapter-summary-text';
+    sumInput.rows = 3;
+    sumInput.placeholder = '记录核心概念与公式…';
+    sumInput.value = data.summary || '';
+    sumLabel.append(sumInput);
+    box.append(sumLabel);
+
+    const recapLabel = element('label', '闭卷复述', 'book-recap-field');
+    const voiceSlot = element('div', '', 'book-recap-voice-slot');
+    const recapInput = element('textarea');
+    recapInput.id = 's1-chapter-recap-text';
+    recapInput.rows = 4;
+    recapInput.placeholder = '用自己的话复述本章主线…';
+    recapInput.value = data.recap || '';
+    recapLabel.append(voiceSlot, recapInput);
+    box.append(recapLabel);
+
+    if (globalThis.StudyOneVoice?.attach) {
+      const chWords = [node.title, ...node.children.slice(0, 8).map(c => topicTitle(c.title))].filter(Boolean);
+      globalThis.StudyOneVoice.attach({
+        slot: voiceSlot,
+        target: recapInput,
+        compact: true,
+        getHotwords: () => chWords.slice(0, 16),
+      });
+    }
+
+    const actions = element('div', '', 'book-recap-actions');
+    const saveBtn = element('button', '保存本章小结', 'book-jump');
+    saveBtn.type = 'button';
+    saveBtn.onclick = () => {
+      const ok = saveChapterRecap(node, {
+        summary: sumInput.value,
+        recap: recapInput.value,
+        evidence_pages: evidencePages,
+      });
+      stat.textContent = ok ? '✓ 本章小结与证据页已保存' : '保存失败';
+    };
+
+    const doneBtn = element('button', completed(node) ? '✓ 已完成本章' : '保存并完成本章', 'book-jump book-recap-done');
+    doneBtn.type = 'button';
+    doneBtn.onclick = () => {
+      session.completed.add(chapterKey(node));
+      const ok = saveChapterRecap(node, {
+        summary: sumInput.value,
+        recap: recapInput.value,
+        evidence_pages: evidencePages,
+      });
+      doneBtn.textContent = '✓ 已完成本章';
+      stat.textContent = ok ? '✓ 已保存并标记本章完成' : '保存失败';
+      if (view?.progressLabel) updateRouteProgress(node);
+    };
+    actions.append(saveBtn, doneBtn);
+    box.append(actions);
+    return box;
   }
 
   function renderBookOverview(chapters) {
@@ -433,7 +594,7 @@ const BookMode = (() => {
       const { toc, links, details } = renderTOC(chapters);
       view.links = links;
       view.details = details;
-      view.route.append(view.progress, element('p', source, 'book-position'), ...toc);
+      view.route.append(view.progress, ...toc);
     } else {
       view.route.append(element('p', '未找到可定位的章节目录。可以输入上方的 PDF 页码继续阅读。'));
       view.chapter.append(element('p', '此文档没有可定位的章节目录。'), pageForm(count));
@@ -544,7 +705,7 @@ const BookMode = (() => {
     showCatalog(opening.catalog, doc.numPages);
   }
 
-  return { init, prepare, active, scan, render, reset, pageChanged };
+  return { init, prepare, active, scan, render, reset, pageChanged, getChapterRecap, saveChapterRecap };
 })();
 
 globalThis.BookMode = BookMode;

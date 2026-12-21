@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>StudyOne · 代码框架学习 (Tutor)</title>
+  <link rel="stylesheet" href="/studyone-shell.css">
+  <link rel="stylesheet" href="/settings-center.css">
+  <link rel="stylesheet" href="/studyone-code.css">
+</head>
+<body>
+  <div id="s1-shell-root"></div>
+
+  <main class="s1-code-grid" id="s1-code-root">
+    <aside class="s1-panel s1-panel-left" aria-label="学习导航与会话">
+      <div id="s1-skill-tree-sidebar" class="s1-skill-sidebar"></div>
+
+      <hr class="s1-divider">
+
+      <div class="s1-field">
+        <select id="s1-course-select" aria-label="选择课程模块"></select>
+      </div>
+
+      <h3>专题会话</h3>
+      <div class="s1-session-list" id="s1-session-list"></div>
+      <form class="s1-inline-form" id="s1-topic-form">
+        <input id="s1-topic-input" type="text" placeholder="新专题名" aria-label="新专题名">
+        <button type="submit" class="s1-btn">新建</button>
+      </form>
+
+      <div class="s1-legacy-notice" id="s1-legacy-browser-box" hidden>
+        <p id="s1-legacy-browser-copy" style="margin:0 0 8px"></p>
+        <button type="button" class="s1-btn" id="s1-legacy-browser-import">复制到当前会话</button>
+      </div>
+
+      <p class="s1-muted s1-inline-status" id="s1-code-status" role="status"></p>
+    </aside>
+
+    <section class="s1-panel s1-panel-mid" aria-label="本轮任务与源码对照">
+      <div class="s1-course-card">
+        <div class="s1-course-card-top">
+          <h1 id="s1-code-title">代码框架学习</h1>
+          <div class="s1-course-card-actions">
+            <span class="s1-node-progress-pill" id="s1-step-badge">0/0 步</span>
+            <a class="s1-btn s1-btn-sm" id="s1-export-md" style="text-decoration:none" href="#">导出断点</a>
+          </div>
+        </div>
+        <p class="s1-kv" id="s1-step-headline"><strong id="s1-code-state"></strong><span id="s1-code-goal"></span></p>
+        <p class="s1-kv s1-kv-question" id="s1-code-question-row" hidden><strong>当前题：</strong><span id="s1-code-question"></span></p>
+        <span class="s1-review-pill" id="s1-review-dates" hidden></span>
+      </div>
+
+      <div class="s1-outline-card" id="s1-outline-card" hidden>
+        <div class="s1-outline-head">
+          <strong>教学提纲（待确认）</strong>
+          <button type="button" class="s1-btn s1-btn-primary s1-btn-sm" id="s1-confirm-outline-btn">确认并开讲</button>
+        </div>
+        <ol class="s1-outline-list" id="s1-outline-list"></ol>
+      </div>
+
+      <section class="s1-source-stage" id="s1-source-stage" aria-label="本轮相关源码">
+        <div class="s1-source-stage-head">
+          <div class="s1-source-tabs" id="s1-source-tabs" role="tablist"></div>
+          <button type="button" class="s1-btn s1-btn-sm" id="s1-source-refresh-btn" hidden>重新核对</button>
+        </div>
+        <p class="s1-muted s1-inline-status" id="s1-source-status" role="status"></p>
+        <div class="s1-source-list" id="s1-source-list"></div>
+      </section>
+
+      <div class="s1-mid-drawers">
+        <details class="s1-compact-drawer" id="s1-stepper-details">
+          <summary class="s1-stepper-head">
+            <strong id="s1-stepper-title">本课步骤</strong>
+          </summary>
+          <ol class="s1-stepper" id="s1-stepper"></ol>
+        </details>
+
+        <details class="s1-compact-drawer" id="s1-extra-sources-details" hidden>
+          <summary class="s1-stepper-head">
+            <strong id="s1-extra-sources-title">本课其余源码</strong>
+          </summary>
+          <div class="s1-extra-sources-list" id="s1-extra-sources-list"></div>
+        </details>
+      </div>
+    </section>
+
+    <section class="s1-panel s1-panel-tutor" aria-label="Tutor 讲练区">
+      <div class="s1-tutor-head">
+        <h2 style="margin:0">Tutor 讲练</h2>
+        <div class="s1-start-actions" id="s1-start-bar">
+          <button type="button" class="s1-btn s1-btn-sm" id="s1-start-checkpoint-btn" title="从当前断点恢复并展示本步随堂练习">▶ 恢复断点</button>
+          <button type="button" class="s1-btn s1-btn-sm s1-btn-primary" id="s1-start-llm-btn" title="由 AI 导师结合本步源码讲解">✨ 导师讲授</button>
+        </div>
+      </div>
+
+      <div class="s1-turns" id="s1-turns"></div>
+      <div class="s1-turn s1-turn-assistant s1-md-body" id="s1-stream-preview" hidden></div>
+
+      <div class="s1-exercise-opts" id="s1-exercise-options" hidden>
+        <div class="s1-opt-pills" id="s1-exercise-options-list"></div>
+      </div>
+
+      <div class="s1-help-menu" id="s1-help-menu" hidden>
+        <div class="s1-help-options" id="s1-help-options"></div>
+      </div>
+
+      <form id="s1-chat-form">
+        <div class="s1-field" style="margin-bottom:6px">
+          <div class="s1-input-head">
+            <div id="s1-voice-slot" class="s1-voice-slot"></div>
+          </div>
+          <textarea id="s1-answer" rows="4" maxlength="12000" required placeholder="输入你的推理、答案或代码…" aria-label="你的回答"></textarea>
+        </div>
+        <div class="s1-chat-foot">
+          <span class="s1-muted s1-inline-status" id="s1-chat-stat" role="status"></span>
+          <div style="display:flex;gap:8px">
+            <button type="button" class="s1-btn" id="s1-cancel-btn" hidden>取消</button>
+            <button type="submit" class="s1-btn s1-btn-primary" id="s1-send-btn">提交</button>
+          </div>
+        </div>
+      </form>
+    </section>
+  </main>
+
+  <script src="/studyone-shell.js"></script>
+  <script src="/studyone-mascot.js"></script>
+  <script src="/settings-center.js"></script>
+  <script src="/studyone-skill-tree.js"></script>
+  <script src="/studyone-voice.js"></script>
+  <script src="/studyone-code.js"></script>
+</body>
+</html>

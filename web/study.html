@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>StudyOne · Tutor</title>
+<style>
+*{box-sizing:border-box}body{background:#f6f6f0;color:#203731;font:16px/1.75 system-ui;margin:auto;max-width:1150px;padding:3vw}
+header,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header{border-bottom:1px solid #ccd6ce;padding-bottom:18px}b{font-size:22px}a,small,summary{color:#206755}main{display:grid;grid-template-columns:1fr 2fr;gap:4vw;margin-top:36px}
+section,aside{min-width:0}article{padding:24px;background:white;border-radius:14px;margin:16px 0}h1{font-size:28px;line-height:1.4;margin:8px 0}h2{font-size:19px}select,textarea,button{font:inherit;padding:10px;border:1px solid #bdcdc3;border-radius:9px;background:white;max-width:100%}textarea{width:100%}button,summary{cursor:pointer}button[type=submit]{background:#18594d;color:white;padding:9px 24px}button:disabled{opacity:.5}pre,#log p,#reply{white-space:pre-wrap;overflow-wrap:anywhere}pre{font:14px/1.65 monospace;background:#e9efe8;padding:16px}details{margin:12px 0}#log p:nth-child(odd){border-left:3px solid #bb812c;padding-left:14px}small{display:block} @media(max-width:760px){main{display:flex;flex-direction:column}section{order:-1}}
+</style>
+<header><b>StudyOne　<small style="display:inline">Tutor</small></b><a href="/">返回 StudyOne 首页</a></header>
+<main><aside><small>学习模块</small><select id="course" aria-label="学习模块"></select>
+<h2>学习记录</h2><div id="state"></div><details><summary>查看完整学习路线</summary><pre id="map"></pre></details>
+<p>断点来自项目课程。网页练习只保存在本浏览器，不会修改原课程或能力评级。</p></aside>
+<section><small id="progress">正在读取课程…</small><h1 id="title"></h1><p id="goal"></p>
+<article><small>上次停在这里</small><h2 id="task"></h2><div id="code"></div></article>
+<div id="log"></div><div id="reply" role="status"></div>
+<form><textarea rows="5" id="answer" required maxlength="4000" placeholder="写下你的思路，或告诉导师你卡在哪一步…" aria-label="你的回答"></textarea>
+<small id="model"></small><footer><button type="button" id="clear">清空本课练习</button><button type="submit" id="send" disabled>提交给导师</button></footer></form>
+</section></main>
+<script type="module">
+const el=id=>document.getElementById(id), show=(id,v)=>el(id).textContent=v||"";
+let data,history=[],key;
+function render(){
+ el("log").replaceChildren();
+ history.forEach((v,i)=>{const p=document.createElement("p");p.textContent=(i%2?"导师 · ":"我 · ")+v;el("log").append(p)});
+}
+function load(){
+ const id=el("course").value,c=data.courses[id],f=c.fields;
+ key="studyprism:"+id;
+ history=JSON.parse(localStorage.getItem(key)||"[]");
+ show("title",c.title);show("goal",f["本课目标"]);show("progress",f["课程状态"]);
+ show("task",f["待回答的问题或待交任务"]||f["下一步"]);show("state",f["学生已独立说明的内容"]);
+ show("model",data.provider+" · 提交会将课程断点、相关源码和最近六轮练习发送给所选模型，可能消耗额度。");
+ el("code").replaceChildren();
+ if(id==="D1/main")for(const [file,text] of Object.entries(data.sources)){
+ const d=document.createElement("details");d.append(document.createElement("summary"),document.createElement("pre"));
+ d.firstChild.textContent=file;d.lastChild.textContent=text;el("code").append(d)}
+ show("reply","");el("answer").value=localStorage.getItem(key+":draft")||"";render();el("send").disabled=false;
+}
+el("course").onchange=load;
+el("answer").oninput=e=>localStorage.setItem(key+":draft",e.target.value);
+el("clear").onclick=()=>{if(confirm("清空本课网页练习和草稿？")){localStorage.removeItem(key);localStorage.removeItem(key+":draft");load()}};
+document.querySelector("form").onsubmit=async e=>{
+ e.preventDefault();const q=el("answer").value.trim();if(!q)return;
+ const controls=["course","send","clear","answer"];controls.forEach(id=>el(id).disabled=true);
+ show("reply","导师正在阅读…");
+ try{
+ const res=await fetch("/api/study",{method:"POST",headers:{"Content-Type":"application/json","X-Study":"1"},body:JSON.stringify({provider:data.provider,course:el("course").value,history:[...history.slice(-10),q]})});
+ if(!res.ok)throw Error("请求失败 "+res.status);
+ const reader=res.body.pipeThrough(new TextDecoderStream()).getReader();let buf="",out="",final="";
+ while(true){const {value,done}=await reader.read();if(done)break;buf+=value;
+ const lines=buf.split("\n");buf=lines.pop();
+ for(const line of lines){const msg=JSON.parse(line);if(msg.error)throw Error(msg.error);
+ if(msg.delta)show("reply",out+=msg.delta);if(msg.answer)final=msg.answer}}
+ if(!final)throw Error("连接中断，请重试");
+ history.push(q,final);localStorage.setItem(key,JSON.stringify(history));localStorage.removeItem(key+":draft");load()
+ }catch(err){show("reply",err.message)}finally{controls.forEach(id=>el(id).disabled=false)}
+};
+try{data=await (await fetch("/api/study")).json();if(data.error)throw Error(data.error);
+ for(const [id,c] of Object.entries(data.courses))el("course").add(new Option(c.title,id));
+ show("map",data.roadmap);load()}catch(err){show("progress",err.message)}
+</script></html>

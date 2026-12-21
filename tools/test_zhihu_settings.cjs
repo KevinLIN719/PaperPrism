@@ -41,6 +41,9 @@ vm.runInNewContext(html.slice(html.indexOf('function updateZhihuSettings('),html
   assert($('#zhihu-secret').disabled);
   await ctx.saveSettings();
   assert.deepEqual(requests.pop(), {zhihu_access_secret:''});
+  $('#provider').value = 'app';
+  await ctx.saveSettings();
+  assert.deepEqual(requests.pop(), {provider:'app'});
   $('#zhihu-secret').value = 'discard';
   ctx.closeSettings();
   assert.equal($('#zhihu-secret').value, '');

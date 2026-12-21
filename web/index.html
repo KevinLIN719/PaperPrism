@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>StudyOne · All-in-One 本地 AI 学习平台</title>
+  <link rel="stylesheet" href="/studyone-shell.css">
+  <link rel="stylesheet" href="/settings-center.css">
+  <link rel="stylesheet" href="/studyone-home.css">
+</head>
+<body>
+  <div id="s1-shell-root"></div>
+
+  <main class="s1-home">
+    <section class="s1-hero">
+      <div class="s1-hero-copy">
+        <p class="s1-kicker">Local-First · Evidence-Grounded · Workspace-Isolated</p>
+        <h1>StudyOne</h1>
+        <p class="s1-hero-desc">面向科研文献、技术书籍与代码框架的本地 All-in-One AI 学习平台。三个工作区的数据、笔记、进度、对话、缓存与后台任务严格隔离。</p>
+      </div>
+      <aside class="s1-health-strip" aria-label="模型通道状态">
+        <div class="s1-health-row">
+          <span class="s1-muted">文本通道</span>
+          <span class="s1-pill" id="s1-health-text">读取中…</span>
+        </div>
+        <div class="s1-health-row">
+          <span class="s1-muted">视觉通道</span>
+          <span class="s1-pill" id="s1-health-vision">读取中…</span>
+        </div>
+        <div class="s1-health-row">
+          <span class="s1-muted" id="s1-health-rev">配置版本 —</span>
+          <button type="button" class="s1-btn" id="s1-hero-settings">配置模型</button>
+        </div>
+      </aside>
+    </section>
+
+    <section class="s1-grid" aria-label="三个平级学习工作区">
+      <article class="s1-card s1-card-literature" data-workspace-card="literature">
+        <div>
+          <div class="s1-card-head">
+            <h2 class="s1-card-title"><span class="s1-dot s1-dot-literature" aria-hidden="true"></span>文献阅读</h2>
+            <span class="s1-chip">Literature</span>
+          </div>
+          <p class="s1-card-sub">保留原页版式与段落热区，集成主张核验、跨页表格还原、图表与公式解读、复现评估及跨论文对比。</p>
+          <div class="s1-metrics" id="s1-metrics-literature">
+            <span class="s1-metric">读取中…</span>
+          </div>
+          <p class="s1-recent-title">最近打开</p>
+          <ul class="s1-recent-list" id="s1-recent-literature"></ul>
+        </div>
+        <div class="s1-card-actions">
+          <a class="s1-btn s1-btn-primary" href="/literature">进入文献工作区</a>
+          <button type="button" class="s1-btn" data-import-legacy="literature">从旧库复制</button>
+        </div>
+      </article>
+
+      <article class="s1-card s1-card-books" data-workspace-card="books">
+        <div>
+          <div class="s1-card-head">
+            <h2 class="s1-card-title"><span class="s1-dot s1-dot-books" aria-hidden="true"></span>技术书籍学习</h2>
+            <span class="s1-chip">Books</span>
+          </div>
+          <p class="s1-card-sub">专为扫描教材与专业书籍优化：章节目录树、章首摘录、持久化章节进度、书签、表格公式定位与推导笔记。</p>
+          <div class="s1-metrics" id="s1-metrics-books">
+            <span class="s1-metric">读取中…</span>
+          </div>
+          <p class="s1-recent-title">最近学习</p>
+          <ul class="s1-recent-list" id="s1-recent-books"></ul>
+        </div>
+        <div class="s1-card-actions">
+          <a class="s1-btn s1-btn-primary" href="/books">进入书籍工作区</a>
+          <button type="button" class="s1-btn" data-import-legacy="books">从旧库复制</button>
+        </div>
+      </article>
+
+      <article class="s1-card s1-card-code" data-workspace-card="code">
+        <div>
+          <div class="s1-card-head">
+            <h2 class="s1-card-title"><span class="s1-dot s1-dot-code" aria-hidden="true"></span>代码框架学习</h2>
+            <span class="s1-chip">Code &amp; Tutor</span>
+          </div>
+          <p class="s1-card-sub">融入已有 Tutor 教学体系：苏格拉底式引导、实时源码对照、分级帮助菜单、持久化专题断点与复测计划。</p>
+          <div class="s1-metrics" id="s1-metrics-code">
+            <span class="s1-metric">读取中…</span>
+          </div>
+          <p class="s1-recent-title">最近会话</p>
+          <ul class="s1-recent-list" id="s1-recent-code"></ul>
+        </div>
+        <div class="s1-card-actions">
+          <a class="s1-btn s1-btn-primary" href="/code">进入代码工作区</a>
+        </div>
+      </article>
+    </section>
+
+    <section class="s1-legacy-banner" id="s1-legacy-banner" hidden>
+      <div>
+        <h2>发现旧版书库（只读）</h2>
+        <p id="s1-legacy-copy"></p>
+      </div>
+      <button type="button" class="s1-btn" id="s1-legacy-open">浏览并按需复制导入</button>
+    </section>
+
+    <footer class="s1-footer">
+      <span id="s1-home-status">正在连接 StudyOne 本地服务…</span>
+      <span>原 <code>papers/</code>、<code>store/*.json</code> 与 <code>docs/tutor/</code> 均受只读保护</span>
+    </footer>
+  </main>
+
+  <script src="/studyone-shell.js"></script>
+  <script src="/studyone-mascot.js"></script>
+  <script src="/settings-center.js"></script>
+  <script src="/studyone-home.js"></script>
+</body>
+</html>
