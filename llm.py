@@ -169,6 +169,10 @@ def _save_settings(patch):
     if patch.get("vision_provider", "") not in ("", "api", "inherit", "app", "cli"):
         raise ValueError("视觉来源无效")
     cur = dict(_settings())
+    if "authorized_course_roots" in patch:
+        from course_tracks import validate_roots
+        project = Path(_LEGACY_SETTINGS_PATH).resolve().parent
+        cur["authorized_course_roots"] = validate_roots(patch["authorized_course_roots"], project)
     if patch.get("provider", "api") not in ("", "api", "cli", "app"):
         raise ValueError("Invalid provider")
     for k in ("provider", "base", "model", "key", "vision_base", "vision_model", "vision_key", "zhihu_access_secret", *_MODEL_FIELDS):
@@ -199,6 +203,11 @@ def zhihu_access_secret():
     return (_settings().get("zhihu_access_secret") or os.environ.get("ZHIHU_ACCESS_SECRET") or "").strip()
 
 
+def authorized_course_roots():
+    roots = _settings().get("authorized_course_roots", [])
+    return [value for value in roots if isinstance(value, str)] if isinstance(roots, list) else []
+
+
 def mask_key(k):
     k = k or ""
     if len(k) <= 10:
@@ -206,7 +215,7 @@ def mask_key(k):
     return k[:6] + "…" + k[-4:]
 
 
-def settings_info():
+def settings_info(*, include_course_roots=True):
     """Return active settings values, their sources, and masked keys for the settings panel."""
     s = _settings()
     cfg = api_config()
@@ -220,6 +229,7 @@ def settings_info():
 
     snap = snapshot()
     return {
+        **({"authorized_course_roots": authorized_course_roots()} if include_course_roots else {}),
         **{k: s.get(k, "") for k in _MODEL_FIELDS},
         "vision_provider": s.get("vision_provider", "api"),
         "vision_provider_source": "settings" if "vision_provider" in s else "default",

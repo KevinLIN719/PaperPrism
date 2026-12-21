@@ -60,6 +60,16 @@
     else if (String(currentValues.zhihu_access_secret ?? '').trim()) {
       patch.zhihu_access_secret = String(currentValues.zhihu_access_secret).trim();
     }
+
+    if ('authorized_course_roots' in currentValues && Array.isArray(currentValues.authorized_course_roots)) {
+      const nextRoots = currentValues.authorized_course_roots.map(v => String(v ?? '').trim()).filter(Boolean);
+      const prevRoots = Array.isArray(baselineValues.authorized_course_roots)
+        ? baselineValues.authorized_course_roots.map(v => String(v ?? '').trim()).filter(Boolean)
+        : [];
+      if (JSON.stringify(nextRoots) !== JSON.stringify(prevRoots)) {
+        patch.authorized_course_roots = nextRoots;
+      }
+    }
     return patch;
   }
 
@@ -73,6 +83,8 @@
   let latestInfo = null;
   let activeTab = 'text';
   let onSavedCallback = null;
+  let hasCourseRootsField = false;
+  let draftCourseRoots = [];
 
   function ensureModal() {
     if (overlay || !global.document?.body) return overlay;
@@ -271,6 +283,19 @@
                 <button type="button" class="s1-btn" id="s1-open-legacy">查看和复制旧版书库</button>
               </div>
             </div>
+            <div class="s1-set-group" id="s1-course-roots-group">
+              <label class="s1-set-row" style="align-items:flex-start">
+                <span>本机授权课程根目录</span>
+                <div style="flex:1;min-width:0">
+                  <div class="s1-muted" style="font-size:12px;margin-bottom:6px">只读零拷贝绑定录像与课件时使用（例如 <code>D:\CityU</code>），禁止添加 <code>LecturePipeline</code> 或敏感目录。</div>
+                  <div id="s1-course-roots-list" style="display:flex;flex-direction:column;gap:4px;margin-bottom:6px"></div>
+                  <div style="display:flex;gap:6px">
+                    <input id="s1-course-root-input" type="text" spellcheck="false" placeholder="例如 D:\CityU" style="flex:1">
+                    <button type="button" class="s1-btn" id="s1-course-root-add">添加</button>
+                  </div>
+                </div>
+              </label>
+            </div>
           </section>
         </div>
         <div class="s1-set-foot">
@@ -357,6 +382,15 @@
       close();
       global.StudyOneShell?.openLegacyImporter?.('literature');
     });
+    root.querySelector('#s1-course-root-add')?.addEventListener('click', () => {
+      const inp = root.querySelector('#s1-course-root-input');
+      const val = String(inp?.value || '').trim();
+      if (!val) return;
+      hasCourseRootsField = true;
+      if (!draftCourseRoots.includes(val)) draftCourseRoots = [...draftCourseRoots, val];
+      if (inp) inp.value = '';
+      renderCourseRoots();
+    });
     root.querySelector('#s1-set-save').addEventListener('click', () => save());
     root.querySelector('#s1-test-text').addEventListener('click', () => testChannel('text'));
     root.querySelector('#s1-test-vision').addEventListener('click', () => testChannel('vision'));
@@ -406,6 +440,28 @@
   function matchPreset(base, model) {
     const found = API_PRESETS.find(p => p.base && p.base === base && (!p.model || p.model === model));
     return found ? found.id : (API_PRESETS.find(p => p.base && p.base === base)?.id || 'custom');
+  }
+
+  function renderCourseRoots() {
+    const listEl = overlay?.querySelector?.('#s1-course-roots-list');
+    if (!listEl) return;
+    if (!draftCourseRoots.length) {
+      listEl.innerHTML = '<span class="s1-muted" style="font-size:12px">尚未添加授权目录（添加后点击「保存更改」生效）</span>';
+      return;
+    }
+    listEl.innerHTML = draftCourseRoots.map((item, idx) =>
+      `<div style="display:flex;align-items:center;gap:6px;font-size:12px">
+        <code style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(item)}</code>
+        <button type="button" class="s1-btn s1-btn-sm" data-rm-root="${idx}">移除</button>
+      </div>`
+    ).join('');
+    listEl.querySelectorAll?.('[data-rm-root]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.rmRoot);
+        draftCourseRoots = draftCourseRoots.filter((_, i) => i !== idx);
+        renderCourseRoots();
+      });
+    });
   }
 
   function applySettingsToForm(s) {
@@ -478,6 +534,15 @@
       vision_codex_model: s.vision_codex_model || '',
       vision_reasoning_effort: s.vision_reasoning_effort || '',
     };
+    if (Array.isArray(s.authorized_course_roots)) {
+      hasCourseRootsField = true;
+      draftCourseRoots = s.authorized_course_roots.map(v => String(v));
+      baseline.authorized_course_roots = [...draftCourseRoots];
+    } else {
+      hasCourseRootsField = false;
+      draftCourseRoots = [];
+    }
+    renderCourseRoots();
     syncVisibility();
   }
 
@@ -497,6 +562,7 @@
         vision_codex_model: overlay.querySelector('#s1-vision-codex-model').value,
         vision_reasoning_effort: overlay.querySelector('#s1-vision-effort').value,
         zhihu_access_secret: overlay.querySelector('#s1-zhihu-secret').value,
+        ...(hasCourseRootsField ? { authorized_course_roots: [...draftCourseRoots] } : {}),
       },
       flags: {
         clearKey: overlay.querySelector('#s1-clear-key').checked,
@@ -632,6 +698,7 @@
       applySettingsToForm(data);
       statEl.textContent = `配置版本 ${data.config_revision || '—'} · 修改后点击「保存更改」即时生效`;
       if (options.focusZhihu) root.querySelector('#s1-zhihu-secret')?.focus?.();
+      if (options.focusCourseRoots) root.querySelector('#s1-course-root-input')?.focus?.();
       return data;
     } catch (err) {
       statEl.className = 's1-status-bad';

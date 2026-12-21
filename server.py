@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import workspace_store as workspaces
 import workspace_tasks
+import course_tracks
 from pathlib import Path
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 
@@ -48,6 +49,9 @@ DEMO = os.environ.get("PAPERPRISM_DEMO") == "1"
 _STORE_LOCK = workspaces.LOCK
 _POOLS = {}
 _LEGACY_TUTOR_LIMIT = threading.BoundedSemaphore(2)
+_COURSE_INGEST = {}
+_COURSE_UPLOAD_SLOTS = threading.BoundedSemaphore(2)
+_COURSE_STREAM_SLOTS = threading.BoundedSemaphore(6)
 
 
 def task_pool():
@@ -56,6 +60,14 @@ def task_pool():
         if root not in _POOLS:
             _POOLS[root] = workspace_tasks.TaskPool(root)
         return _POOLS[root]
+
+
+def course_ingest_manager(context):
+    from course_ingest import CourseIngestManager
+    with _STORE_LOCK:
+        if context.state not in _COURSE_INGEST:
+            _COURSE_INGEST[context.state] = CourseIngestManager(context)
+        return _COURSE_INGEST[context.state]
 
 
 def document(payload):
@@ -422,7 +434,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            self.wfile.write(body)
+            if getattr(self, "command", None) != "HEAD":
+                self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             # Ignore client disconnects (e.g. aborted requests on page turn) during response write.
             self.close_connection = True
@@ -460,9 +473,160 @@ class Handler(SimpleHTTPRequestHandler):
             return None
         return workspaces.WorkspaceContext(workspace, Path(ROOT).resolve())
 
+    def course_error(self, exc):
+        return self.send_json({"error": str(exc), "code": exc.code}, exc.status)
+
+    def course_route(self, context, parts, query, *, method="GET", payload=None):
+        from course_ingest import confirm_framework, framework
+        if not self.local_study():
+            return self.send_json({"error": "仅限本机同源访问"}, 403)
+        if self.command == "HEAD" and not (len(parts) >= 4 and parts[1] == "assets"
+                                           and parts[3] in ("stream", "page")):
+            return self.send_json({"error": "unknown api"}, 404)
+        if not parts:
+            if method == "GET":
+                import study
+                return self.send_json({"tracks": course_tracks.tracks(context, len(study.tech_tree()))})
+            if method == "POST":
+                return self.send_json(course_tracks.CourseTrack.create(context, payload), 201)
+        track = course_tracks.CourseTrack(context, parts[0])
+        tail = parts[1:]
+        if tail == ["assets"] and method == "GET":
+            return self.send_json({"assets": [course_tracks.public_asset(asset) for asset in track.assets().values()]})
+        if tail == ["assets", "link"] and method == "POST":
+            return self.send_json(track.link(payload))
+        if tail == ["assets", "upload"] and method == "POST":
+            return self.course_upload(track)
+        if len(tail) == 2 and tail[0] == "assets" and method == "DELETE":
+            return self.send_json(track.delete_asset(tail[1]))
+        if len(tail) >= 3 and tail[0] == "assets" and method == "GET":
+            if tail[2:] == ["stream"]:
+                return self.course_stream(track, tail[1])
+            if len(tail) == 4 and tail[2] == "page":
+                data, mime = track.page(tail[1], int(tail[3]), query.get("format", ["png"])[0],
+                                        int(query.get("dpi", ["150"])[0]))
+                return self.course_bytes(data, mime)
+        if tail == ["lectures"] and method == "GET":
+            with track.release() as (_, published, _):
+                return self.send_json({"lectures": [
+                    {**row, "published_version": published.get(row["lec_id"], {}).get("published_version")}
+                    for row in track.lectures()]})
+        if tail == ["lectures", "ingest"] and method == "POST":
+            row = course_ingest_manager(context).submit(track, payload, llm.snapshot())
+            return self.send_json(row, 202)
+        if len(tail) == 3 and tail[0] == "lectures":
+            lec_id, action = tail[1:]
+            if action == "framework" and method == "GET":
+                version = query.get("version", [None])[0]
+                draft = "draft" in query or version == "draft"
+                if not draft and not version:
+                    with track.release() as (_, published, _):
+                        draft = lec_id not in published
+                return self.send_json(framework(track, lec_id, version=version, draft=draft))
+            if action == "confirm-framework" and method == "POST":
+                return self.send_json(confirm_framework(track, lec_id, payload))
+            if action == "status" and method == "GET":
+                return self.send_json(course_ingest_manager(context).status(track, lec_id))
+            if action == "cancel" and method == "POST":
+                return self.send_json(course_ingest_manager(context).cancel(track, lec_id))
+            if action == "retry" and method == "POST":
+                return self.send_json(course_ingest_manager(context).submit(
+                    track, {**payload, "lec_id": lec_id}, llm.snapshot(), retry=True), 202)
+        return self.send_json({"error": "unknown api"}, 404)
+
+    def course_bytes(self, data, mime):
+        self.send_response(200)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    def course_upload(self, track):
+        self.close_connection = True
+        lengths = self.headers.get_all("Content-Length") or []
+        if self.headers.get("Transfer-Encoding") or len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,12}", lengths[0]):
+            raise course_tracks.CourseError("上传须提供一个有效的 Content-Length", 400, "upload_length")
+        if not _COURSE_UPLOAD_SLOTS.acquire(blocking=False):
+            raise course_tracks.CourseError("上传并发已满", 429, "upload_busy")
+        timeout = self.connection.gettimeout()
+        try:
+            self.connection.settimeout(20)
+            result = track.upload(self.headers.get("X-Asset-Kind"), unquote(self.headers.get("X-Filename", "")),
+                                  self.rfile, int(lengths[0]))
+            return self.send_json(result, 201)
+        except (TimeoutError, ConnectionError):
+            raise course_tracks.CourseError("上传连接中断", 400, "upload_incomplete") from None
+        finally:
+            self.connection.settimeout(timeout)
+            _COURSE_UPLOAD_SLOTS.release()
+
+    def course_stream(self, track, asset_id):
+        if not _COURSE_STREAM_SLOTS.acquire(blocking=False):
+            raise course_tracks.CourseError("视频连接已满", 429, "stream_busy")
+        timeout = self.connection.gettimeout()
+        try:
+            self.connection.settimeout(20)
+            with track.resolve_track_asset(asset_id, "video") as (row, file):
+                total = row["size_bytes"]
+                code, start, end = course_tracks.byte_range(self.headers.get("Range"), total)
+                mime = {".mp4": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm",
+                        ".mkv": "video/x-matroska"}.get(row["suffix"],
+                                                        "application/octet-stream")
+                self.send_response(code)
+                self.send_header("Content-Type", mime)
+                self.send_header("Content-Length", str(end - start))
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                if code in (206, 416):
+                    value = f"{start}-{end - 1}/{total}" if code == 206 else f"*/{total}"
+                    self.send_header("Content-Range", "bytes " + value)
+                self.end_headers()
+                if self.command == "HEAD":
+                    return
+                file.seek(start)
+                remaining = end - start
+                while remaining:
+                    data = file.read(min(remaining, course_tracks.CHUNK))
+                    if not data:
+                        self.close_connection = True
+                        return
+                    self.wfile.write(data)
+                    remaining -= len(data)
+        except (ConnectionError, TimeoutError):
+            self.close_connection = True
+        finally:
+            self.connection.settimeout(timeout)
+            _COURSE_STREAM_SLOTS.release()
+
+    def do_HEAD(self):
+        path = urlsplit(self.path).path
+        if path.startswith("/api/workspaces/code/tracks/"):
+            return self.do_GET()
+        return self.send_json({"error": "unknown api"}, 404)
+
+    def do_DELETE(self):
+        url = urlsplit(self.path)
+        parts = url.path.split("/")
+        if parts[:5] != ["", "api", "workspaces", "code", "tracks"]:
+            return self.send_json({"error": "unknown api"}, 404)
+        try:
+            query = parse_qs(url.query)
+            self.check_workspace("code", query.get("workspace", []))
+            return self.course_route(self.context("code"), parts[5:], query, method="DELETE")
+        except course_tracks.CourseError as exc:
+            return self.course_error(exc)
+        except ValueError:
+            return self.send_json({"error": "课程参数无效"}, 400)
+        except OSError:
+            return self.send_json({"error": "课程资产操作失败"}, 409)
+
     def do_GET(self):
         url = urlsplit(self.path)
-        path, query = url.path, parse_qs(url.query)
+        path, query = url.path, parse_qs(url.query, keep_blank_values=True)
         try:
             if path == "/api/study":
                 self.check_workspace("code", query.get("workspace", []))
@@ -483,7 +647,7 @@ class Handler(SimpleHTTPRequestHandler):
                     "config_revision": settings["revision"],
                 })
             if path == "/api/settings":
-                return self.send_json(llm.settings_info())
+                return self.send_json(llm.settings_info(include_course_roots=self.local_study()))
             if path == "/api/settings/subscription/status":
                 if not self.local_study():
                     return self.send_json({"error": "仅限本机使用"}, 403)
@@ -550,12 +714,14 @@ class Handler(SimpleHTTPRequestHandler):
                 path = "/index.html" if (Path(WEB_DIR) / "index.html").is_file() else "/reader.html"
             elif path in ("/literature", "/books"):
                 path = "/reader.html"
-            elif path == "/code":
+            elif path in ("/code", "/learn"):
                 path = "/code.html" if (Path(WEB_DIR) / "code.html").is_file() else "/study.html"
             target = (Path(WEB_DIR) / path.lstrip("/")).resolve()
             if not target.is_relative_to(Path(WEB_DIR).resolve()):
                 return self.send_json({"error": "forbidden"}, 403)
             return self.send_file(target)
+        except course_tracks.CourseError as exc:
+            self.course_error(exc)
         except KeyError as exc:
             self.send_json({"error": str(exc)}, 404)
         except (ValueError, OSError) as exc:
@@ -596,20 +762,44 @@ class Handler(SimpleHTTPRequestHandler):
         workspace = query.get("workspace", [None])[0]
         if workspace is not None and workspace not in workspaces.WORKSPACES:
             raise ValueError("工作区无效")
+        track = query.get("track", [None])[0]
+        pool = task_pool()
         if path == "/api/tasks":
-            return self.send_json({"tasks": task_pool().summaries(workspace)})
+            rows = [row for row in pool.summaries(workspace)
+                    if self.task_matches_track(row["workspace"], row["doc_id"], track)]
+            return self.send_json({"tasks": rows})
         parts = path.split("/")
         if len(parts) == 4 and parts[2] == "tasks":
             cursor = int(query.get("cursor", ["0"])[0])
             if cursor < 0:
                 raise ValueError("游标无效")
-            return self.send_json(task_pool().detail(parts[3], cursor, workspace))
+            task = pool.get(parts[3], workspace)
+            if not self.task_matches_track(task.workspace, task.doc_id, track):
+                raise KeyError("任务不存在")
+            return self.send_json(pool.detail(parts[3], cursor, workspace))
         return self.send_json({"error": "unknown api"}, 404)
+
+    @staticmethod
+    def task_matches_track(workspace, doc_id, track):
+        if workspace != "code":
+            return track is None
+        selected = None if track == course_tracks.BUILTIN else track
+        return doc_id == selected
 
     def code_get(self, context, parts, query):
         import study
         course = query.get("course", [None])[0]
+        if parts == ["authorized-browse"]:
+            return self.send_json(course_tracks.browse_authorized(
+                context.root, query.get("path", [None])[0], query.get("kind", ["all"])[0]
+            ))
+        if parts and parts[0] == "tracks":
+            return self.course_route(context, parts[1:], query)
+        context = study.course_context(context, query.get("track", [None])[0], course)
+        scoped = isinstance(context, course_tracks.CourseTrack)
         if parts == ["courses"]:
+            if scoped:
+                return self.send_json(study.course_index(context))
             courses = study.courses()
             for name, entry in courses.items():
                 entry["sources"] = study.references(name)
@@ -634,14 +824,18 @@ class Handler(SimpleHTTPRequestHandler):
                 "skill_graph": graph,
                 "config_revision": llm.snapshot()["revision"]})
         if parts == ["source"]:
+            if scoped:
+                return self.send_json({"error": "此课程使用课件证据"}, 404)
             return self.send_json(study.source_excerpt(course, query.get("ref", [None])[0],
                                                        query.get("content_sha", [None])[0], context=context))
         if parts == ["sessions"]:
-            if course is not None:
+            if course is not None and not scoped:
                 study._resolve_course_spec(context, course)
-            return self.send_json({"sessions": study.sessions(context, course)})
+            return self.send_json({"sessions": [study.public_session(row) for row in study.sessions(context, course)]})
         if parts == ["roadmap"]:
-            return self.send_json(study.skill_graph(context))
+            return self.send_json(study.course_index(context)["skill_graph"] if scoped else study.skill_graph(context))
+        if scoped and len(parts) == 2 and parts[0] == "sessions":
+            return self.send_json(study.public_session(study.session(context, parts[1])))
         if len(parts) == 3 and parts[0] == "sessions" and parts[2] == "export-markdown":
             markdown = study.export_markdown(study.session(context, parts[1])).encode("utf-8")
             self.send_response(200)
@@ -768,6 +962,14 @@ class Handler(SimpleHTTPRequestHandler):
             doc_token = workspaces.DOCUMENTS.set({})
             snapshot = llm.snapshot()
             cfg_token = llm._REQUEST_CONFIG.set(snapshot)
+            if namespace and ws == "code" and parts and parts[0] == "tracks":
+                if not self.local_study():
+                    return self.send_json({"error": "仅限本机同源访问"}, 403)
+                if parts[2:] == ["assets", "upload"]:
+                    return self.course_route(context, parts[1:], query, method="POST")
+                payload = Handler.request_json(self, 2 * 1024 * 1024)
+                Handler.check_workspace(ws, [payload["workspace"]] if "workspace" in payload else [])
+                return self.course_route(context, parts[1:], query, method="POST", payload=payload)
             media_type = self.headers.get("Content-Type", "").split(";", 1)[0].lower()
             form = route == "/api/export-notes" and media_type != "application/json"
             if route == "/api/upload" or form:
@@ -784,6 +986,10 @@ class Handler(SimpleHTTPRequestHandler):
             if namespace and ws == "code":
                 if not self.local_study():
                     return self.send_json({"error": "仅限本机学习"}, 403)
+                track_id = query.get("track", [payload.get("track_id")])[0]
+                if payload.get("track_id") and payload["track_id"] != track_id:
+                    raise ValueError("课程空间声明冲突")
+                context = study.course_context(context, track_id, payload.get("course_id"))
                 return self.code_post(context, parts, payload, snapshot)
             if route == "/api/import-legacy" and namespace:
                 if not self.local_study():
@@ -805,7 +1011,11 @@ class Handler(SimpleHTTPRequestHandler):
                 requested = ws if namespace else query.get("workspace", [None])[0]
                 if requested is not None and requested not in workspaces.WORKSPACES:
                     raise ValueError("工作区无效")
-                return self.send_json(task_pool().cancel(task_id, requested))
+                pool = task_pool()
+                task = pool.get(task_id, requested)
+                if not self.task_matches_track(task.workspace, task.doc_id, query.get("track", [None])[0]):
+                    raise KeyError("任务不存在")
+                return self.send_json(pool.cancel(task_id, requested))
             if route == "/api/asr/transcribe":
                 if namespace:
                     return self.send_json({"error": "请使用全局语音接口"}, 404)
@@ -831,7 +1041,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if not self.local_study():
                     return self.send_json({"error": "设置写入仅限本机"}, 403)
                 llm.save_settings(payload)
-                return self.send_json(llm.settings_info())
+                return self.send_json(llm.settings_info(include_course_roots=True))
             if route == "/api/settings/test":
                 channel = payload.get("channel", "text")
                 if channel not in ("text", "vision"):
@@ -854,6 +1064,8 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.send_json({"error": "仅限本机任务"}, 403)
                 return self.submit_document(context, route, payload)
             return Handler.dispatch_post(self, route, payload)
+        except course_tracks.CourseError as exc:
+            return self.course_error(exc)
         except workspace_tasks.QueueFull as exc:
             return self.send_json({"error": str(exc)}, 429)
         except study.SessionConflict as exc:
@@ -890,12 +1102,19 @@ class Handler(SimpleHTTPRequestHandler):
 
     def code_post(self, context, parts, payload, snapshot):
         import study
+        scoped = isinstance(context, course_tracks.CourseTrack)
         if parts == ["roadmap"]:
+            if scoped:
+                return self.send_json({"error": "课程路线通过已发布框架管理"}, 400)
             study.save_roadmap(context, payload)
             return self.send_json(study.skill_graph(context))
         if parts == ["sessions"]:
-            return self.send_json(study.save_session(context, payload))
+            return self.send_json(study.public_session(study.save_session(context, payload)))
         if len(parts) == 3 and parts[0] == "sessions":
+            if scoped and parts[2] == "reveal-answer":
+                return self.send_json(study.reveal_course_answer(context, parts[1], payload))
+            if scoped and parts[2] not in ("start", "chat"):
+                return self.send_json({"error": "unknown api"}, 404)
             if parts[2] == "import-browser":
                 return self.send_json(study.import_browser(context, parts[1], payload))
             if parts[2] == "confirm-outline":
@@ -913,7 +1132,8 @@ class Handler(SimpleHTTPRequestHandler):
                 with workspaces.LOCK:
                     existing = study.get_active_start_task(row["session_id"], row["revision"], pool)
                     if existing:
-                        return self.send_json({"task_id": existing, "reused": True}, 202)
+                        return self.send_json({"task_id": existing, "reused": True,
+                                               **({"track_id": context.track_id} if scoped else {})}, 202)
                     def perform(task):
                         llm._TASK_CANCEL.set(task.cancelled)
                         try:
@@ -923,9 +1143,10 @@ class Handler(SimpleHTTPRequestHandler):
 
                     token = llm._DEADLINE.set(time.monotonic() + 180)
                     try:
-                        task = pool.submit("code", "tutor-start", perform)
+                        task = pool.submit("code", "tutor-start", perform, doc_id=context.track_id if scoped else None)
                         study.register_start_task(row["session_id"], row["revision"], task.task_id)
-                        return self.send_json({"task_id": task.task_id, "reused": False}, 202)
+                        return self.send_json({"task_id": task.task_id, "reused": False,
+                                               **({"track_id": context.track_id} if scoped else {})}, 202)
                     finally:
                         llm._DEADLINE.reset(token)
             if parts[2] == "chat":
@@ -937,12 +1158,16 @@ class Handler(SimpleHTTPRequestHandler):
                 message, choice = payload.get("message"), payload.get("help_choice")
                 def perform(task):
                     llm._TASK_CANCEL.set(task.cancelled)
+                    if scoped:
+                        return study.coach_session(context, row, message, choice, task,
+                                                   exercise_id=payload.get("exercise_id"))
                     return study.coach_session(context, row, message, choice, task)
 
                 token = llm._DEADLINE.set(time.monotonic() + 180)
                 try:
-                    task = task_pool().submit("code", "tutor", perform)
-                    return self.send_json({"task_id": task.task_id}, 202)
+                    task = task_pool().submit("code", "tutor", perform, doc_id=context.track_id if scoped else None)
+                    return self.send_json({"task_id": task.task_id,
+                                           **({"track_id": context.track_id} if scoped else {})}, 202)
                 finally:
                     llm._DEADLINE.reset(token)
         return self.send_json({"error": "unknown api"}, 404)
@@ -1205,6 +1430,10 @@ class Handler(SimpleHTTPRequestHandler):
 def main():
     addr = (HOST, PORT)
     task_pool()
+    if not DEMO and HOST in ("localhost", "127.0.0.1"):
+        context = workspaces.WorkspaceContext("code", Path(ROOT).resolve())
+        course_tracks.recover_staged_uploads(context)
+        course_ingest_manager(context)
     srv = ThreadingHTTPServer(addr, Handler)
     print("StudyOne backend  ->  http://%s:%d" % addr)
     try:

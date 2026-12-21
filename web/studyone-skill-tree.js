@@ -27,13 +27,23 @@
     locked: { label: '前置未满', badge: '○', cls: 'st-locked' },
   };
 
+  function isHashNodeId(id) {
+    return /^[a-f0-9]{12,}$/i.test(String(id || '').trim());
+  }
+
+  function formatNodeHeading(node) {
+    if (!node) return '';
+    return isHashNodeId(node.id) ? String(node.title || '') : `${node.id} · ${node.title || ''}`;
+  }
+
   function computeLayout(graph) {
     const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+    const edges = Array.isArray(graph?.edges) ? graph.edges : [];
     const stages = Array.isArray(graph?.roadmap?.stages) ? graph.roadmap.stages : [];
     const byId = new Map(nodes.map(n => [n.id, n]));
 
     // Group by stage order (fallback to domain if unattached)
-    const columns = [];
+    let columns = [];
     const placed = new Set();
     stages.forEach((stage, sIdx) => {
       const items = (stage.node_ids || []).map(id => byId.get(id)).filter(Boolean);
@@ -49,6 +59,59 @@
     const extras = nodes.filter(n => !placed.has(n.id));
     if (extras.length) {
       columns.push({ id: 'stage-extra', title: '拓展与未分阶段', goal: '自由探索节点', index: columns.length, nodes: extras });
+    }
+
+    // If a course track currently has only 1 stage with multiple interconnected nodes,
+    // spread nodes left-to-right by topological rank so prerequisite curves flow cleanly like a tech tree.
+    const isCourseGraph = nodes.some(n => isHashNodeId(n.id) || Boolean(n.lec_id));
+    if (isCourseGraph && columns.length === 1 && nodes.length > 1 && edges.length > 0) {
+      const indeg = new Map(nodes.map(n => [n.id, 0]));
+      const nextMap = new Map(nodes.map(n => [n.id, []]));
+      for (const e of edges) {
+        if (!byId.has(e.from) || !byId.has(e.to)) continue;
+        nextMap.get(e.from).push(e.to);
+        indeg.set(e.to, (indeg.get(e.to) || 0) + 1);
+      }
+      const rank = new Map();
+      const queue = [];
+      for (const n of nodes) {
+        if ((indeg.get(n.id) || 0) === 0) {
+          rank.set(n.id, 0);
+          queue.push(n.id);
+        }
+      }
+      while (queue.length) {
+        const cur = queue.shift();
+        const r = rank.get(cur) || 0;
+        for (const nxt of nextMap.get(cur) || []) {
+          rank.set(nxt, Math.max(rank.get(nxt) || 0, r + 1));
+          indeg.set(nxt, (indeg.get(nxt) || 1) - 1);
+          if (indeg.get(nxt) === 0) queue.push(nxt);
+        }
+      }
+      const maxRank = Math.max(0, ...Array.from(rank.values()));
+      if (maxRank > 0) {
+        const layers = Array.from({ length: maxRank + 1 }, (_, i) => ({
+          id: `layer-${i}`,
+          title: '',
+          goal: '',
+          index: i,
+          nodes: [],
+        }));
+        for (const n of nodes) {
+          const r = rank.has(n.id) ? rank.get(n.id) : maxRank;
+          layers[r].nodes.push(n);
+        }
+        columns = layers.filter(l => l.nodes.length > 0).map((col, idx) => {
+          const lead = String(col.nodes[0]?.title || '').trim();
+          const shortTopic = lead.length > 12 ? lead.slice(0, 12) + '…' : lead;
+          return {
+            ...col,
+            index: idx,
+            title: shortTopic ? `阶段 ${idx + 1} · ${shortTopic}` : `阶段 ${idx + 1}`,
+          };
+        });
+      }
     }
 
     const colWidth = 250;
@@ -92,7 +155,7 @@
       const st = STATUS_META[n.status] || STATUS_META.available;
       const isCur = n.course_id === activeCourse;
       return `<button type="button" class="s1-focus-chip ${st.cls} ${isCur ? 'is-current' : ''}" data-open-node="${esc(n.id)}" title="${esc(n.summary || n.title)}">
-        <span class="s1-node-id">${esc(n.id)}</span>
+        ${isHashNodeId(n.id) ? '' : `<span class="s1-node-id">${esc(n.id)}</span>`}
         <span class="s1-node-name">${esc(n.title)}</span>
         <span class="s1-node-lvl">${esc(n.level === '待评估' ? `${n.completed_count}/${n.steps_total}` : n.level)}</span>
       </button>`;
@@ -110,12 +173,12 @@
           <button type="button" class="s1-btn s1-btn-sm" data-open-modal="roadmap">学习路线</button>
         </div>
       </div>
-      <div class="s1-focus-section">
+      ${focusIds.length ? `<div class="s1-focus-section">
         <div class="s1-focus-head">
           <span>当前 3 槽位聚焦</span>
         </div>
-        <div class="s1-focus-list">${focusHtml || ''}</div>
-      </div>
+        <div class="s1-focus-list">${focusHtml}</div>
+      </div>` : ''}
     `;
 
     host.querySelectorAll?.('[data-open-node]').forEach(btn => {
@@ -175,11 +238,19 @@
       return modalEl;
     }
 
+    function courseDisplayDomain(node) {
+      const fallback = String(currentCallbacks.trackTitle || '').trim();
+      const raw = String(node?.domain || '').trim();
+      if (!raw || raw.toLowerCase() === 'course' || raw === '课程') return fallback || '当前课程';
+      return raw;
+    }
+
     function renderTreeTab(body) {
       const graph = currentGraph;
       const nodes = graph?.nodes || [];
       const edges = graph?.edges || [];
       const domains = graph?.domains || [];
+      const isCourseGraph = nodes.some(n => isHashNodeId(n.id) || Boolean(n.lec_id)) || typeof currentCallbacks.onSaveRoadmap !== 'function';
       const byId = new Map(nodes.map(n => [n.id, n]));
       if (!byId.has(selectedNodeId) && nodes.length) selectedNodeId = nodes[0].id;
       const selected = byId.get(selectedNodeId);
@@ -215,11 +286,12 @@
         const color = DOMAIN_COLORS[n.domain_id] || '#64748b';
         const dimmed = domainFilter !== 'all' && n.domain_id !== domainFilter;
         const pct = Math.round((n.completed_count / Math.max(1, n.steps_total)) * 100);
+        const showCode = !isHashNodeId(n.id);
         return `<button type="button" class="st-node-card ${meta.cls} ${n.id === selectedNodeId ? 'is-selected' : ''} ${dimmed ? 'is-dimmed' : ''}"
             data-pick-node="${esc(n.id)}"
             style="left:${pos.x}px;top:${pos.y}px;width:${pos.w}px;height:${pos.h}px;--node-accent:${color}">
           <div class="st-node-top">
-            <span class="st-node-code">${esc(n.id)}</span>
+            ${showCode ? `<span class="st-node-code">${esc(n.id)}</span>` : `<span class="st-node-code">${n.completed_count || 0}/${n.steps_total || 0} 步</span>`}
             <span class="st-node-badge">${meta.badge} ${esc(n.level === '待评估' ? meta.label : n.level)}</span>
           </div>
           <div class="st-node-title">${esc(n.title)}</div>
@@ -230,7 +302,8 @@
       const prereqChips = (selected?.prereq_ids || []).map(pid => {
         const pn = byId.get(pid);
         const ok = pn?.status === 'mastered';
-        return `<button type="button" class="s1-prereq-chip ${ok ? 'is-ok' : ''}" data-pick-node="${esc(pid)}">${ok ? '✅' : '○'} ${esc(pid)} ${esc(pn?.title || '')}</button>`;
+        const label = isHashNodeId(pid) ? esc(pn?.title || '') : `${esc(pid)} ${esc(pn?.title || '')}`;
+        return `<button type="button" class="s1-prereq-chip ${ok ? 'is-ok' : ''}" data-pick-node="${esc(pid)}">${ok ? '✅' : '○'} ${label}</button>`;
       }).join('') || '<span class="s1-muted">无硬性前置，可直接开启</span>';
 
       const inFocus = Boolean(selected?.in_focus);
@@ -238,8 +311,10 @@
       body.innerHTML = `
         <div class="st-toolbar">
           <div class="st-filters">
-            <button type="button" class="s1-btn s1-btn-sm ${domainFilter === 'all' ? 's1-btn-primary' : ''}" data-domain="all">全部领域</button>
-            ${domains.map(d => `<button type="button" class="s1-btn s1-btn-sm ${domainFilter === d.id ? 's1-btn-primary' : ''}" data-domain="${esc(d.id)}">${esc(d.name)}</button>`).join('')}
+            ${isCourseGraph
+              ? `<strong>${esc(currentCallbacks.trackTitle || courseDisplayDomain(nodes[0]))} · 课程知识顺序</strong>`
+              : `<button type="button" class="s1-btn s1-btn-sm ${domainFilter === 'all' ? 's1-btn-primary' : ''}" data-domain="all">全部领域</button>
+                 ${domains.map(d => `<button type="button" class="s1-btn s1-btn-sm ${domainFilter === d.id ? 's1-btn-primary' : ''}" data-domain="${esc(d.id)}">${esc(d.name)}</button>`).join('')}`}
           </div>
           <div class="st-zoom-controls">
             <button type="button" class="s1-btn s1-btn-sm" data-zoom="-0.15">−</button>
@@ -274,8 +349,8 @@
           </div>
           <aside class="st-detail">
             ${selected ? `
-              <span class="st-detail-domain" style="background:${DOMAIN_COLORS[selected.domain_id] || '#64748b'}">${esc(selected.domain)} · ${esc(selected.stage_title)}</span>
-              <h3>${esc(selected.id)} · ${esc(selected.title)}</h3>
+              <span class="st-detail-domain" style="background:${DOMAIN_COLORS[selected.domain_id] || '#64748b'}">${esc(isCourseGraph ? courseDisplayDomain(selected) : selected.domain)}${selected.stage_title ? ` · ${esc(selected.stage_title)}` : ''}</span>
+              <h3>${esc(formatNodeHeading(selected))}</h3>
               <p class="st-detail-summary">${esc(selected.summary || '暂无简介')}</p>
               <div class="st-detail-kpis">
                 <div><small>当前等级</small><strong>${esc(selected.level)}</strong></div>
@@ -302,7 +377,7 @@
               </div>` : ''}
               <div class="st-detail-actions">
                 <button type="button" class="s1-btn s1-btn-primary" data-launch-node="${esc(selected.id)}">进入该节点学习 →</button>
-                <button type="button" class="s1-btn" data-toggle-focus="${esc(selected.id)}">${inFocus ? '移出 3 槽位聚焦' : '加入 3 槽位聚焦'}</button>
+                ${isCourseGraph ? '' : `<button type="button" class="s1-btn" data-toggle-focus="${esc(selected.id)}">${inFocus ? '移出 3 槽位聚焦' : '加入 3 槽位聚焦'}</button>`}
               </div>
             ` : '<p class="s1-muted">点击左侧技能树中任意节点查看详情。</p>'}
           </aside>
@@ -353,9 +428,12 @@
             <tbody>
               ${nodes.map(n => {
                 const meta = STATUS_META[n.status] || STATUS_META.locked;
+                const cellTitle = isHashNodeId(n.id)
+                  ? `<strong>${esc(n.title)}</strong>`
+                  : `<strong>${esc(n.id)}</strong> · ${esc(n.title)}`;
                 return `<tr>
-                  <td><strong>${esc(n.id)}</strong> · ${esc(n.title)}</td>
-                  <td>${esc(n.domain)}</td>
+                  <td>${cellTitle}</td>
+                  <td>${esc(isHashNodeId(n.id) ? courseDisplayDomain(n) : n.domain)}</td>
                   <td><span class="st-pill ${meta.cls}">${esc(n.level)}</span></td>
                   <td>${esc(n.independence)}</td>
                   <td>${n.completed_count}/${n.steps_total}</td>
@@ -399,7 +477,8 @@
           <div class="st-stage-chips">
             ${items.map(n => {
               const meta = STATUS_META[n.status] || STATUS_META.locked;
-              return `<button type="button" class="st-roadmap-node ${meta.cls}" data-launch-node="${esc(n.id)}">${meta.badge} ${esc(n.id)} ${esc(n.title)} (${esc(n.level)})</button>`;
+              const chipText = isHashNodeId(n.id) ? esc(n.title) : `${esc(n.id)} ${esc(n.title)}`;
+              return `<button type="button" class="st-roadmap-node ${meta.cls}" data-launch-node="${esc(n.id)}">${meta.badge} ${chipText} (${esc(n.level)})</button>`;
             }).join('') || '<span class="s1-muted">暂无节点</span>'}
           </div>
         </div>`;
@@ -430,23 +509,41 @@
         </section>`;
       }).join('');
 
+      const editable = typeof currentCallbacks.onSaveRoadmap === 'function';
+      const fallbackCourseBranch = (!branches.length && stages.length && !editable)
+        ? `<section class="st-branch-card is-engineering">
+            <div class="st-branch-head">
+              <div>
+                <span class="st-branch-tag">分支一</span>
+                <h4 style="margin:4px 0 2px">${esc(courseDisplayDomain(nodes[0]))}</h4>
+              </div>
+              <span class="st-pill st-active">当前课程</span>
+            </div>
+            <div class="st-stages-list" style="margin-top:10px">${stagesHtml}</div>
+          </section>`
+        : '';
+
+      const effectiveNs = rm.north_star || (!editable
+        ? { title: '课内知识点学习', note: '' }
+        : ns);
+
       body.innerHTML = `
-        <div class="st-roadmap-layout">
+        <div class="st-roadmap-layout${editable ? '' : ' is-readonly'}">
           <div class="st-roadmap-main">
             <div class="st-northstar-card">
               <div class="st-northstar-badge">🎯 总主线</div>
-              <h3 style="margin:6px 0 4px">${esc(ns.title)}</h3>
-              ${ns.note ? `<p class="s1-muted" style="margin:0;font-size:13px">${esc(ns.note)}</p>` : ''}
+              <h3 style="margin:6px 0 4px">${esc(effectiveNs.title)}</h3>
+              ${effectiveNs.note ? `<p class="s1-muted" style="margin:0;font-size:13px">${esc(effectiveNs.note)}</p>` : ''}
             </div>
 
-            <div class="st-branch-connector">平行分支</div>
+            <div class="st-branch-connector">课程分支</div>
 
             <div class="st-branches-stack">
-              ${branchesHtml || `<div class="st-stages-list">${stagesHtml}</div>`}
+              ${branchesHtml || fallbackCourseBranch || `<div class="st-stages-list">${stagesHtml}</div>`}
             </div>
           </div>
 
-          <aside class="st-roadmap-forms">
+          ${editable ? `<aside class="st-roadmap-forms">
             <form id="st-northstar-form" class="st-form-card">
               <h4>🎯 调整总主线目标</h4>
               <label class="s1-field">
@@ -525,7 +622,7 @@
               <button type="submit" class="s1-btn">创建阶段</button>
               <p class="s1-muted" id="st-add-stage-msg" style="margin:6px 0 0;font-size:12px"></p>
             </form>
-          </aside>
+          </aside>` : ''}
         </div>
       `;
 
@@ -650,6 +747,7 @@
   }
 
   global.StudyOneSkillTree = {
+    isHashNodeId,
     computeLayout,
     renderSidebarTree,
     createModalController,

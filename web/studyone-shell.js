@@ -7,9 +7,9 @@
   const WORKSPACES = [
     { id: 'literature', label: '文献阅读', href: '/literature' },
     { id: 'books', label: '技术书籍', href: '/books' },
-    { id: 'code', label: '代码框架', href: '/code' },
+    { id: 'code', label: '课程与知识学习', href: '/code' },
   ];
-  const WS_LABELS = { literature: '文献阅读', books: '技术书籍', code: '代码框架' };
+  const WS_LABELS = { literature: '文献阅读', books: '技术书籍', code: '课程与知识学习' };
   const TASK_STATUS_LABELS = {
     queued: '排队中',
     running: '进行中',
@@ -160,7 +160,7 @@
             <button type="button" class="s1-btn" data-ws-filter="all" aria-pressed="true">全部</button>
             <button type="button" class="s1-btn" data-ws-filter="literature" aria-pressed="false">文献阅读</button>
             <button type="button" class="s1-btn" data-ws-filter="books" aria-pressed="false">技术书籍</button>
-            <button type="button" class="s1-btn" data-ws-filter="code" aria-pressed="false">代码框架</button>
+            <button type="button" class="s1-btn" data-ws-filter="code" aria-pressed="false">课程与知识学习</button>
             <button type="button" class="s1-btn" data-s1-refresh style="margin-left:auto">刷新</button>
           </div>
           <p class="s1-muted" id="s1-task-status" role="status"></p>

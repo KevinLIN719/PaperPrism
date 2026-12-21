@@ -20,6 +20,7 @@ papers_test/
 
 # Runtime data and generated outputs
 store/
+data/workspaces/
 out/
 .tmp/
 _relay/
