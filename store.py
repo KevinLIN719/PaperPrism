@@ -8,6 +8,7 @@ import notebook_records
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 STORE_DIR = os.path.join(ROOT, "store")
+DEFAULT_STORE_DIR = STORE_DIR
 _REMOVED_RECORDS = set()
 
 
@@ -15,7 +16,14 @@ def allow_updates(sha):
     _REMOVED_RECORDS.discard(sha)
 
 
+def _active():
+    from workspace_store import ACTIVE
+    return ACTIVE.get()
+
+
 def _ensure_dir():
+    if _active():
+        return
     if not os.path.isdir(STORE_DIR):
         os.makedirs(STORE_DIR, exist_ok=True)
 
@@ -33,7 +41,8 @@ def sha_of(path, chunk=1 << 20):
 
 
 def store_path(sha):
-    return os.path.join(STORE_DIR, "%s.json" % sha[:12])
+    context = _active()
+    return context.record(sha) if context else os.path.join(STORE_DIR, "%s.json" % sha[:12])
 
 
 def load(sha):
@@ -51,6 +60,21 @@ def load(sha):
 
 
 def save(sha, data):
+    context = _active()
+    if context:
+        from workspace_store import DOCUMENTS, LOCK, TASK, atomic_json
+        with LOCK:
+            current = context.lookup(sha)
+            expected = (DOCUMENTS.get() or {}).get(sha)
+            if current is None or (expected is not None and current["generation"] != expected):
+                raise ValueError("文档代次已变更，结果未保存")
+            data = {**data, "sha": sha, "updated": int(time.time())}
+            task = TASK.get()
+            if task is None:
+                atomic_json(context.record(sha), data)
+            else:
+                task.commit(lambda: atomic_json(context.record(sha), data))
+            return data
     if sha in _REMOVED_RECORDS:
         raise ValueError('论文记录已删除，本次后台结果不再保存')
     _ensure_dir()
@@ -94,7 +118,7 @@ def merge(sha, patch, path=None):
     data = load(sha) or {"sha": sha, "notes": [], "entries": [], "asks": [], "annots": {}}
     if isinstance(patch.get('parse'), dict):
         data['notes'] = note_anchors.migrate(data.get('notes', []), data.get('parse'), patch['parse'])
-    for k in ("parse", "summary", "summary_meta", "repro", "zhihu", "usage", "file", "size", "reading_goal", "reading_discipline", "reading_bookmark", "repro_resources"):
+    for k in ("parse", "summary", "summary_meta", "repro", "zhihu", "usage", "file", "size", "reading_goal", "reading_discipline", "reading_bookmark", "repro_resources", "book_progress"):
         if k in patch and patch[k] is not None:
             data[k] = patch[k]
     if path:
@@ -198,11 +222,15 @@ def library():
     """Return locally stored paper records sorted by most recently updated."""
     _ensure_dir()
     rows = []
-    for name in os.listdir(STORE_DIR):
+    context = _active()
+    directory = context.state / "records" if context else STORE_DIR
+    for name in os.listdir(directory) if os.path.isdir(directory) else []:
         if not name.endswith(".json"):
             continue
+        if context and not context.lookup(name.removesuffix(".json")):
+            continue
         try:
-            with open(os.path.join(STORE_DIR, name), "r", encoding="utf-8") as f:
+            with open(os.path.join(directory, name), "r", encoding="utf-8") as f:
                 d = json.load(f)
         except Exception:
             continue

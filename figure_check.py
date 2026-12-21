@@ -99,8 +99,29 @@ class ReviewError(ValueError):
         self.usage = usage or {}
 
 
+_GROUND_SCHEMA = llm.output_object(panels=llm.output_array(llm.output_object(
+    id="string", metric="string", unit="string", notes="string",
+    rows=llm.output_array(llm.output_object(position="integer", label="string",
+                                          value={"type": ["number", "null"]})),
+    connections=llm.output_array(llm.output_object(start="string", end="string")),
+)))
+_EVIDENCE = {"anyOf": [
+    llm.output_object(kind={"enum": ["text"], "type": "string"}, idx="integer", quote="string"),
+    llm.output_object(kind={"enum": ["image"], "type": "string"}, bounds=llm.output_array("number"),
+                      detail="string"),
+]}
+_COMPARISON = llm.output_object(assertion="string", operator="string", claimed_label="string",
+                               values=llm.output_array(llm.output_object(label="string", value="number")))
+_REVIEW_SCHEMA = llm.output_object(items=llm.output_array(llm.output_object(
+    id="string", status="string", evidence=llm.output_array(_EVIDENCE),
+    comparisons=llm.output_array(_COMPARISON), reason="string", revision="string",
+)))
+
+
 def ground_image(sources, data_url, cfg):
     options = {'thinking':False} if urlparse(cfg['base']).hostname == 'api.deepseek.com' else {}
+    if cfg.get("provider"):
+        options["output_schema"] = _GROUND_SCHEMA
     text,usage = llm.chat([{'role':'system','content':GROUND_SYSTEM},{'role':'user','content':[
         {'type':'text','text':json.dumps({'sources':sources},ensure_ascii=False)},
         {'type':'image_url','image_url':{'url':data_url}}]}],cfg=cfg,json_mode=True,
@@ -111,6 +132,10 @@ def ground_image(sources, data_url, cfg):
             raise ValueError('图像事实读取未完成')
         if len(json.dumps(facts,ensure_ascii=False)) > 14000:
             raise ValueError('图像事实过长')
+        if cfg.get("provider"):
+            if not usage.get("transport_completed"):
+                raise ValueError("订阅未确认完成")
+            usage = {**usage, "finish_reason": "stop"}
         return facts,usage
     except (ValueError,TypeError) as exc:
         raise ReviewError('图像事实读取未完成',usage) from exc
@@ -123,6 +148,8 @@ def review(fields, sources, data_url, cfg, visual_facts=None):
         {'type':'image_url','image_url':{'url':data_url}},
     ]}]
     options = {'thinking':False} if urlparse(cfg['base']).hostname == 'api.deepseek.com' else {}
+    if cfg.get("provider"):
+        options["output_schema"] = _REVIEW_SCHEMA
     text, usage = llm.chat(messages,cfg=cfg,json_mode=True,max_tokens=6500,timeout=150,**options)
     try:
         if usage.get('finish_reason') in ('length','content_filter'):
@@ -169,6 +196,12 @@ def review(fields, sources, data_url, cfg, visual_facts=None):
             result[key] = {'status':status,'evidence':proofs,
                            'reason':str(item.get('reason') or '')[:500],
                            'revision':(corrected or str(item.get('revision') or '').strip())[:6000]}
+        if cfg.get("provider"):
+            if not usage.get("transport_completed"):
+                raise ValueError("订阅未确认完成")
+            if set(result) != set(fields):
+                raise ValueError("图表核对缺少必要条目")
+            usage = {**usage, "finish_reason": "stop"}
         return result, usage
     except (ValueError,TypeError,KeyError) as exc:
         raise ReviewError('图表核对未完成',usage) from exc
@@ -222,9 +255,13 @@ def complete(draft, sources, data_url, cfg):
                     approved[key] = corrections[key]
                     revised.append(key)
     except ReviewError as exc:
+        if cfg.get("provider"):
+            raise
         usage = llm.merge_usage(usage,exc.usage)
         unavailable = True
     except (ValueError,RuntimeError,TypeError,KeyError):
+        if cfg.get("provider"):
+            raise
         unavailable = True
     fallbacks = {
         'reading':'本次未能完成读图要点核对，请稍后重新解读。',

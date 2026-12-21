@@ -58,6 +58,9 @@ def merge_usage(total, usage):
     for k in ("prompt_tokens", "completion_tokens", "total_tokens",
               "prompt_cache_hit_tokens", "prompt_cache_miss_tokens"):
         out[k] = int(out.get(k) or 0) + int((usage or {}).get(k) or 0)
+    for key in ("provider", "billing"):
+        if (usage or {}).get(key):
+            out[key] = usage[key]
     return out
 
 
@@ -79,7 +82,7 @@ def cost_usd(usage, model=None, ts=None):
 def usage_info(usage, model=None, ts=None):
     """Format token usage and cost summary in USD and CNY."""
     u = usage or {}
-    usd = cost_usd(u, model, ts)
+    usd = None if u.get("billing") == "subscription" else cost_usd(u, model, ts)
     return {
         "model": model or config()["model"],
         "prompt_tokens": int(u.get("prompt_tokens") or 0),
@@ -113,12 +116,35 @@ def _load_dotenv():
         pass
 
 
+from contextvars import ContextVar
+from threading import RLock
+from pathlib import Path
+
+_SETTINGS_LOCK = RLock()
+_REQUEST_CONFIG = ContextVar("studyone_model_config", default=None)
+_TASK_CANCEL = ContextVar("studyone_model_cancel", default=None)
+_DEADLINE = ContextVar("studyone_model_deadline", default=None)
+_MODEL_FIELDS = ("text_codex_model", "text_reasoning_effort", "vision_provider",
+                 "vision_codex_model", "vision_reasoning_effort")
+_LEGACY_SETTINGS_PATH = SETTINGS_PATH
+
+
+def _write_path():
+    if SETTINGS_PATH != _LEGACY_SETTINGS_PATH:
+        return Path(SETTINGS_PATH)
+    from workspace_store import WorkspaceContext
+    return WorkspaceContext.isolated(
+        Path(SETTINGS_PATH).parent.resolve() / "store" / "workspaces" / "settings.json"
+    )
+
+
 def _settings():
     """Load settings.json, returning an empty dict if missing or malformed."""
     global _SETTINGS
     if _SETTINGS is None:
         try:
-            with open(SETTINGS_PATH, encoding="utf-8") as f:
+            path = _write_path()
+            with open(path if path.is_file() else SETTINGS_PATH, encoding="utf-8") as f:
                 _SETTINGS = json.load(f) or {}
         except (OSError, ValueError):
             _SETTINGS = {}
@@ -127,11 +153,31 @@ def _settings():
 
 def save_settings(patch):
     """Persist settings.json updates; empty strings clear keys to fall back to env vars."""
+    with _SETTINGS_LOCK:
+        return _save_settings(patch)
+
+
+def _save_settings(patch):
     global _SETTINGS
+    from workspace_store import atomic_json
+    patch = dict(patch)
+    if "text_provider" in patch:
+        alias = patch.pop("text_provider")
+        if "provider" in patch and patch["provider"] != alias:
+            raise ValueError("文本来源声明冲突")
+        patch["provider"] = alias
+    if patch.get("vision_provider", "") not in ("", "api", "inherit", "app", "cli"):
+        raise ValueError("视觉来源无效")
     cur = dict(_settings())
-    for k in ("base", "model", "key", "vision_base", "vision_model", "vision_key", "zhihu_access_secret"):
+    if patch.get("provider", "api") not in ("", "api", "cli", "app"):
+        raise ValueError("Invalid provider")
+    for k in ("provider", "base", "model", "key", "vision_base", "vision_model", "vision_key", "zhihu_access_secret", *_MODEL_FIELDS):
         if k in patch:
-            v = str(patch.get(k) or "").strip()
+            if not isinstance(patch[k], str):
+                raise ValueError("设置值必须为字符串")
+            v = patch[k].strip()
+            if k.endswith("_reasoning_effort") and v not in ("", "none", "minimal", "low", "medium", "high", "xhigh"):
+                raise ValueError("推理强度无效")
             if k == "zhihu_access_secret" and v and not all(33 <= ord(c) <= 126 for c in v):
                 raise ValueError("请输入知乎 Access Secret 原值，不含空格、换行或 Bearer 前缀")
             if k in ("base", "vision_base") and v:            # Strip trailing completion paths if pasted as full endpoint URL.
@@ -143,10 +189,7 @@ def save_settings(patch):
                 cur[k] = v
             else:
                 cur.pop(k, None)
-    tmp = SETTINGS_PATH + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(cur, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, SETTINGS_PATH)
+    atomic_json(_write_path(), cur)
     _SETTINGS = cur
     return cur
 
@@ -166,7 +209,7 @@ def mask_key(k):
 def settings_info():
     """Return active settings values, their sources, and masked keys for the settings panel."""
     s = _settings()
-    cfg = config()
+    cfg = api_config()
     _load_dotenv()
     env_key = os.environ.get("LLM_API_KEY") or os.environ.get("DEEPSEEK_API_KEY") or ""
 
@@ -175,25 +218,75 @@ def settings_info():
             return "settings"
         return "env" if os.environ.get(envname) else "default"
 
+    snap = snapshot()
     return {
+        **{k: s.get(k, "") for k in _MODEL_FIELDS},
+        "vision_provider": s.get("vision_provider", "api"),
+        "vision_provider_source": "settings" if "vision_provider" in s else "default",
+        "effective_text": channel_info(snap["text"]),
+        "effective_vision": {**channel_info(snap["vision"]), "inherited": s.get("vision_provider") == "inherit"},
+        "config_revision": snap["revision"],
         "base": cfg["base"],
         "model": cfg["model"],
+        "provider": s.get("provider","api"),
         "key_set": bool(cfg["key"]),
         "key_masked": mask_key(cfg["key"]),
         "base_source": src("base", "LLM_BASE_URL"),
         "model_source": src("model", "LLM_MODEL"),
         "key_source": "settings" if s.get("key") else ("env" if env_key else "default"),
         "priced": bool(price_key(cfg["model"])),
-        "settings_path": SETTINGS_PATH,
-        "vision_base": vision_config()["base"],
-        "vision_model": vision_config()["model"],
-        "vision_key_set": bool(vision_config()["key"]),
+        "settings_path": str(_write_path()),
+        "vision_base": _legacy_vision_config()["base"],
+        "vision_model": _legacy_vision_config()["model"],
+        "vision_key_set": bool(_legacy_vision_config()["key"]),
         "zhihu_secret_source": ("settings" if s.get("zhihu_access_secret") else
                                 "env" if zhihu_access_secret() else "none"),
     }
 
 
 def config():
+    bound = _REQUEST_CONFIG.get()
+    return bound["text"] if bound is not None else _text_config()
+
+
+def _codex_config(mode, prefix, inherited=None):
+    saved = _settings()
+    inherited = inherited or {}
+    model = saved.get(f"{prefix}_codex_model") or inherited.get("codex_model", "")
+    effort = saved.get(f"{prefix}_reasoning_effort") or inherited.get("effort", "")
+    return dict(provider=mode, base="codex://local", model=model or "codex-" + mode,
+                codex_model=model, effort=effort, key="")
+
+
+def _text_config():
+    mode = _settings().get("provider", "api")
+    return _codex_config(mode, "text") if mode in ("cli", "app") else api_config()
+
+
+def channel_info(cfg):
+    return dict(channel=cfg.get("provider", "api"), model=cfg.get("model", ""), base=cfg.get("base", ""),
+                ready=bool(cfg.get("provider") or (cfg.get("key") and cfg.get("model"))))
+
+
+def snapshot():
+    import hashlib
+    with _SETTINGS_LOCK:
+        token = _REQUEST_CONFIG.set(None)
+        try:
+            text = config()
+            vision = _vision_config(text)
+        finally:
+            _REQUEST_CONFIG.reset(token)
+        # Settings secrets never cross the API boundary. Use a process-local keyed revision.
+        revision = hashlib.blake2s(json.dumps([text, vision], sort_keys=True).encode(),
+                                   key=_REVISION_KEY, digest_size=12).hexdigest()
+        return dict(text=text, vision=vision, revision="rev-" + revision)
+
+
+_REVISION_KEY = os.urandom(32)
+
+
+def api_config():
     _load_dotenv()
     s = _settings()
     key = s.get("key") or os.environ.get("LLM_API_KEY") or os.environ.get("DEEPSEEK_API_KEY") or ""
@@ -205,9 +298,24 @@ def config():
 
 
 def vision_config():
+    bound = _REQUEST_CONFIG.get()
+    return bound["vision"] if bound is not None else _vision_config(_text_config())
+
+
+def _vision_config(text):
+    mode = _settings().get("vision_provider", "api")
+    if mode == "inherit":
+        if text.get("provider"):
+            return _codex_config(text["provider"], "vision", text)
+        vision = _legacy_vision_config()
+        return {**text, "model": vision["model"] or text["model"]}
+    return _codex_config(mode, "vision") if mode in ("cli", "app") else _legacy_vision_config()
+
+
+def _legacy_vision_config():
     _load_dotenv()
     s = _settings()
-    main = config()
+    main = api_config()
     base = (s.get("vision_base") or os.environ.get("VISION_BASE_URL") or main["base"]).rstrip("/")
     return {"base": base,
             "model": s.get("vision_model") or os.environ.get("VISION_MODEL")
@@ -217,26 +325,27 @@ def vision_config():
 
 
 def has_key():
-    return bool(config()["key"])
-
-
-def test_connection():
-    """Send a minimal probe request to verify base URL, model, and API key."""
-    t0 = time.time()
-    try:
-        text, usage = chat([{"role": "user", "content": "ping，只回一个字：pong"}],
-                           temperature=0, max_tokens=8, timeout=30, json_mode=False)
-    except RuntimeError as exc:
-        return {"ok": False, "error": str(exc), "ms": int((time.time() - t0) * 1000)}
     cfg = config()
-    return {
-        "ok": True,
-        "ms": int((time.time() - t0) * 1000),
-        "model": cfg["model"],
-        "base": cfg["base"],
-        "reply": (text or "").strip()[:40],
-        "usage": usage_info(usage, cfg["model"]),
-    }
+    return bool(cfg.get("provider") or cfg["key"])
+
+
+def test_connection(channel="text"):
+    t0 = time.monotonic()
+    cfg = vision_config() if channel == "vision" else config()
+    messages = [{"role": "user", "content": "只回复 pong"}]
+    if channel == "vision":
+        import subscription
+        messages = subscription.vision_probe()
+    try:
+        text, usage = chat(messages, temperature=0, max_tokens=30,
+                           timeout=90 if cfg.get("provider") else 30, json_mode=False, cfg=cfg)
+        if channel == "vision" and (text or "").strip().upper().rstrip(".。") != "B":
+            raise RuntimeError("视觉探针结果与测试图不符")
+    except (RuntimeError, ValueError) as exc:
+        return {"ok": False, "error": str(exc), "ms": int((time.monotonic() - t0) * 1000)}
+    return {"ok": True, "ms": int((time.monotonic() - t0) * 1000),
+            "model": cfg["model"], "base": cfg["base"], "reply": (text or "").strip()[:40],
+            "usage": usage_info(usage, cfg["model"])}
 
 
 # Prefer direct connection over system proxy by default (avoids proxy TLS EOF),
@@ -276,9 +385,48 @@ def _open(req, timeout):
     raise RuntimeError("没有可用的网络通道（直连与系统代理都没通）")
 
 
-def chat(messages, temperature=0.3, max_tokens=2400, timeout=120, json_mode=True, cfg=None, thinking=None):
+def _invalid_json_constant(value):
+    raise ValueError("JSON 中不允许非常量数值 " + value)
+
+
+def output_object(**fields):
+    properties = {name: {"type": schema} if isinstance(schema, str) else schema
+                  for name, schema in fields.items()}
+    return {"type": "object", "properties": properties, "required": list(properties),
+            "additionalProperties": False}
+
+
+def output_array(item):
+    return {"type": "array", "items": {"type": item} if isinstance(item, str) else item}
+
+
+def chat(messages, temperature=0.3, max_tokens=2400, timeout=120, json_mode=True, cfg=None, thinking=None, output_schema=None):
     """Call /chat/completions and return (content_text, usage_dict)."""
     cfg = cfg or config()
+    deadline = _DEADLINE.get()
+    if deadline is not None:
+        timeout = min(timeout, deadline - time.monotonic())
+        if timeout <= 0:
+            raise RuntimeError("模型任务超时")
+    if cfg.get("provider") in ("cli", "app"):
+        import subscription
+        options = {}
+        if cfg.get("codex_model"):
+            options["model"] = cfg["codex_model"]
+        if cfg.get("effort"):
+            options["effort"] = cfg["effort"]
+        if output_schema is not None:
+            options["output_schema"] = output_schema
+        if _TASK_CANCEL.get() is not None:
+            options["cancel"] = _TASK_CANCEL.get()
+        text = subscription.run(cfg["provider"], messages, timeout, json_mode, **options)
+        if json_mode:
+            try:
+                if not isinstance(json.loads(text, parse_constant=_invalid_json_constant), dict):
+                    raise ValueError("需要 JSON 对象")
+            except (ValueError, TypeError) as exc:
+                raise RuntimeError("订阅模型未返回有效 JSON 对象") from exc
+        return text, {"transport_completed": True, "provider": cfg["provider"], "billing": "subscription"}
     if not cfg["key"]:
         raise RuntimeError(
             r"没有配置 API key：点右上角「设置」填进去（或写 .env 的一行 "

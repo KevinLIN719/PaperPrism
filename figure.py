@@ -117,13 +117,22 @@ class FigureOutputError(ValueError):
         self.meta = meta
 
 
+FIGURE_SCHEMA = llm.output_object(label="string", partial="boolean", reading="string",
+                                  observations="string", claim="string", limits="string",
+                                  sources=llm.output_array("integer"))
+
+
 def request_explanation(messages, cfg):
     total_usage = {}
     reason = '模型返回格式不完整'
     for attempt, budget in enumerate((4096, 8192), 1):
         options = {"thinking": False} if urlparse(cfg['base']).hostname == 'api.deepseek.com' else {}
+        if cfg.get("provider"):
+            options["output_schema"] = FIGURE_SCHEMA
         text, usage = llm.chat(messages, cfg=cfg, max_tokens=budget, timeout=150,
                                json_mode=True, **options)
+        if cfg.get("provider") and not usage.get("transport_completed"):
+            raise ValueError("订阅未确认完成")
         total_usage = llm.merge_usage(total_usage, usage)
         finish = usage.get('finish_reason')
         if finish == 'content_filter':
@@ -143,8 +152,12 @@ def request_explanation(messages, cfg):
             continue
         if (isinstance(result, dict) and all(isinstance(result.get(k), str) and result[k].strip()
                                              for k in ('reading', 'observations', 'claim', 'limits'))):
+            if cfg.get("provider"):
+                total_usage.update(finish_reason="stop", billing="subscription")
             return result, total_usage, attempt
         reason = '模型返回的解读缺少必要内容'
+        if cfg.get("provider"):
+            break
     raise FigureOutputError(reason + '；未保存本次记录，请稍后重试或缩小选区。',
                             {'model': cfg['model'], 'attempts': attempt,
                              'cost': llm.usage_info(total_usage, cfg['model'])})
@@ -152,7 +165,7 @@ def request_explanation(messages, cfg):
 
 def explain(path, parsed, payload):
     cfg = llm.vision_config()
-    if not cfg['model'] or not cfg['key']:
+    if not llm.channel_info(cfg)['ready']:
         raise ValueError('请在「设置」填写支持图片输入的视觉模型名称、接口地址和密钥，再解读图表。')
     t0 = time.time()
     with m1_parse.pymupdf.open(path) as doc:

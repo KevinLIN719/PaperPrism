@@ -1,12 +1,18 @@
-"""PaperPrism local HTTP backend serving PDF parsing, LLM endpoints, and static assets."""
+"""StudyOne local HTTP backend serving PDF parsing, LLM endpoints, and static assets."""
 
 import json
 import os
 import re
 import sys
 import threading
-import traceback
-from functools import lru_cache
+import io
+import copy
+import time
+import socket
+from urllib.parse import parse_qs, unquote, urlsplit
+
+import workspace_store as workspaces
+import workspace_tasks
 from pathlib import Path
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 
@@ -39,7 +45,34 @@ HOST = os.environ.get("PAPERPRISM_HOST", "127.0.0.1")
 DEMO = os.environ.get("PAPERPRISM_DEMO") == "1"
 
 # Serialize all store read-modify-write operations and concurrent uploads.
-_STORE_LOCK = threading.Lock()
+_STORE_LOCK = workspaces.LOCK
+_POOLS = {}
+_LEGACY_TUTOR_LIMIT = threading.BoundedSemaphore(2)
+
+
+def task_pool():
+    root = workspaces.WorkspaceContext("code", Path(ROOT).resolve()).state.parent
+    with _STORE_LOCK:
+        if root not in _POOLS:
+            _POOLS[root] = workspace_tasks.TaskPool(root)
+        return _POOLS[root]
+
+
+def document(payload):
+    context = workspaces.ACTIVE.get()
+    if context:
+        item, full = context.resolve(payload.get("doc_id"), payload.get("path"))
+        versions = workspaces.DOCUMENTS.get()
+        if versions is not None:
+            if versions.setdefault(item["sha"], item["generation"]) != item["generation"]:
+                raise ValueError("文档代次已变更")
+        return item["sha"], str(full), item["path"]
+    rel = payload.get("path", "")
+    full = (Path(ROOT) / rel).resolve()
+    if not full.is_relative_to(Path(PAPERS_DIR).resolve()) or full.suffix.lower() != ".pdf" or not full.is_file():
+        raise ValueError("找不到这个 PDF")
+    return store.sha_of(full), str(full), rel
+
 _UPLOAD_LOCK = threading.Lock()
 
 MIME = {
@@ -64,12 +97,7 @@ def anchor_of(idx, text):
 
 
 def parse_request(payload):
-    rel = (payload or {}).get("path", "")
-    full = os.path.abspath(os.path.join(ROOT, rel))
-    if not full.startswith(os.path.abspath(PAPERS_DIR)):
-        raise ValueError("只能解析 papers/ 目录里的 PDF")
-    if not full.lower().endswith(".pdf") or not os.path.isfile(full):
-        raise ValueError("找不到这个 PDF：%s" % rel)
+    _, full, _ = document(payload or {})
 
     with m1_parse.PARSE_LOCK, m1_parse.pymupdf.open(full) as doc:
         scan = m1_parse.ocr_layout.is_scan(doc)
@@ -160,18 +188,21 @@ def parse_cached(payload):
 
 
 def _parse_cached_locked(payload):
-    rel = (payload or {}).get("path", "")
-    full = os.path.abspath(os.path.join(ROOT, rel))
+    _, full, _ = document(payload or {})
     stamp = None
     if os.path.isfile(full):
         stat = os.stat(full)
-        stamp = (full, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+        context = workspaces.ACTIVE.get()
+        namespace = (context.root, context.workspace) if context else None
+        stamp = (namespace, full, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
         hit = _PARSE_CACHE.get(stamp)
         if hit is not None:
             return hit
     data = parse_request(payload)
     if stamp is not None:
-        _PARSE_CACHE.clear()
+        workspace_keys = [key for key in _PARSE_CACHE if key[0] == stamp[0]]
+        if len(workspace_keys) >= 8:
+            _PARSE_CACHE.pop(workspace_keys[0])
         _PARSE_CACHE[stamp] = data
     return data
 
@@ -193,18 +224,10 @@ def reader_parse(payload, sha, full):
 
 
 def paper_sha(payload):
-    rel = (payload or {}).get("path", "")
-    full = os.path.abspath(os.path.join(ROOT, rel))
-    if not full.startswith(os.path.abspath(PAPERS_DIR)) or not full.lower().endswith(".pdf") or not os.path.isfile(full):
-        raise ValueError("找不到这个 PDF：%s" % rel)
-    sha = store.sha_of(full)
-    store.allow_updates(sha)
+    sha, full, rel = document(payload or {})
+    if not workspaces.ACTIVE.get():
+        store.allow_updates(sha)
     return sha, full, rel
-
-
-@lru_cache(maxsize=4)
-def _index_sha(path, size, modified, changed):
-    return store.sha_of(path)
 
 
 def page_targets(payload):
@@ -212,11 +235,8 @@ def page_targets(payload):
     number = payload.get('page')
     if type(number) is not int or number < 1:
         raise ValueError('图表页码无效')
-    path = (Path(ROOT) / payload.get('path','')).resolve()
-    if not path.is_relative_to(Path(PAPERS_DIR).resolve()) or path.suffix.lower() != '.pdf' or not path.is_file():
-        raise ValueError('找不到这篇论文')
-    stat = path.stat()
-    sha = _index_sha(str(path),stat.st_size,stat.st_mtime_ns,stat.st_ctime_ns)
+    sha, full, _ = document(payload)
+    path = Path(full)
     if sha != payload.get('sha'):
         raise ValueError('论文已更换，请重新打开')
     with _STORE_LOCK:
@@ -232,6 +252,13 @@ def delete_paper(payload):
         raise ValueError("演示实例不允许删除论文")
     rel = payload.get('path','')
     keep = payload.get('keep_records',True)
+    context = workspaces.ACTIVE.get()
+    if context:
+        if type(keep) is not bool:
+            raise ValueError("删除选项无效")
+        item, full = context.resolve(payload.get("doc_id"), payload.get("path"))
+        context.delete(item, full, keep)
+        return {"ok": True, "keep_records": keep}
     if not isinstance(rel,str) or type(keep) is not bool:
         raise ValueError('删除选项无效')
     full = os.path.realpath(os.path.join(ROOT,rel))
@@ -259,7 +286,8 @@ def open_paper(payload):
 def _open_locked(sha, full, rel):
     data = store.load(sha)
     if not data or not data.get("parse"):
-        return {"cached": False, "sha": sha, "path": rel, "file": os.path.basename(full)}
+        return {"cached": False, "sha": sha, "path": rel, "file": os.path.basename(full),
+                "book_progress": (data or {}).get("book_progress")}
     parsed = data["parse"]
     if (parsed.get("parse_version") == m1_parse.PARSE_VERSION
             and ("reading_mode" not in parsed or "book_outline" not in parsed)):
@@ -283,7 +311,8 @@ def _open_locked(sha, full, rel):
             data.pop(k, None)
         store.save(sha, data)
         return {"cached": False, "sha": sha, "path": rel,
-                "file": os.path.basename(full), "stale": True}
+                "file": os.path.basename(full), "stale": True,
+                "book_progress": data.get("book_progress")}
     data = store.merge(sha, {}, path=rel)
     if m1_parse.refresh_caption_geometry(full,data["parse"]):
         data = store.save(sha,data)
@@ -295,7 +324,8 @@ def _open_locked(sha, full, rel):
     if data.get("figures"):
         data["figures"] = figure.refresh_partial_labels(full, data["parse"], data["figures"])
         data = store.save(sha, data)
-    return {"cached": True, "sha": sha, "path": rel, "file": data.get("file"), "bundle": data}
+    return {"cached": True, "sha": sha, "path": rel, "file": data.get("file"), "bundle": data,
+            "book_progress": data.get("book_progress")}
 
 
 def save_paper(payload):
@@ -303,6 +333,11 @@ def save_paper(payload):
     sha, full, rel = paper_sha(payload)
     patch = {k: payload.get(k) for k in
              ("parse", "summary", "summary_meta", "repro", "annots", "note", "edit_note", "entry", "del_entry", "note_reanchor", "del_note", "ask", "usage", "del_figure", "del_ask", "reading_goal", "reading_discipline", "reading_bookmark", "repro_resources") if k in payload}
+    context = workspaces.ACTIVE.get()
+    if context and context.workspace == "books" and "book_progress" in payload:
+        if not isinstance(payload["book_progress"], dict):
+            raise ValueError("书籍进度必须为对象")
+        patch["book_progress"] = payload["book_progress"]
     patch["file"] = os.path.basename(full)
     patch["size"] = os.path.getsize(full)
     with _STORE_LOCK:
@@ -320,11 +355,14 @@ def save_paper(payload):
     }}
     if 'parse' in patch or 'note_reanchor' in patch:
         result['reading_bundle'] = {k: data.get(k) for k in
-            ('notes', 'entries', 'asks', 'ask_reviews', 'reading_bookmark', 'figures', 'reading_goal', 'reading_discipline', 'repro_resources')}
+            ('notes', 'entries', 'asks', 'ask_reviews', 'reading_bookmark', 'figures', 'reading_goal', 'reading_discipline', 'repro_resources', 'book_progress')}
     return result
 
 
 def list_papers():
+    context = workspaces.ACTIVE.get()
+    if context:
+        return [document_row(item) for item in context.documents()]
     if not os.path.isdir(PAPERS_DIR):
         return []
     items = []
@@ -359,8 +397,18 @@ def list_papers():
     return items
 
 
+def document_row(item):
+    data = store.load(item["sha"]) or {}
+    cached = None
+    if data.get("parse"):
+        cached = {"sha": item["sha"], "summary": bool(data.get("summary")),
+                  **{key: len(data.get(key) or []) for key in ("annots", "notes", "asks")}}
+    return {**item, "updated": data.get("updated", item["updated"]),
+            "cached": cached, "book_progress": data.get("book_progress")}
+
+
 class Handler(SimpleHTTPRequestHandler):
-    server_version = "PaperPrism/0.2"
+    server_version = "StudyOne/0.2"
 
     def log_message(self, fmt, *args):
         if args and str(args[1] if len(args) > 1 else "").startswith(("4", "5")):
@@ -394,43 +442,217 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def do_GET(self):
-        path = self.path.split("?")[0]
-        if path == "/api/health":
-            return self.send_json({
-                "ok": True,
-                "demo": DEMO,
-                "usd_cny": llm.USD_CNY,
-                "llm": {
-                    "model": llm.config()["model"],
-                    "base": llm.config()["base"],
-                    "key_set": llm.has_key(),
-                },
-                "zhihu": zhihu.quota_hint(),
-            })
-        if path == "/api/papers":
-            return self.send_json({"papers": list_papers()})
-        if path == "/api/settings":
-            return self.send_json(llm.settings_info())
-        if path == "/api/library":
-            return self.send_json({"library": store.library()})
-        if path.startswith("/api/"):
-            return self.send_json({"error": "unknown api"}, 404)
+    def local_study(self):
+        if not hasattr(self, "server") or not hasattr(self, "client_address"):
+            return False
+        host = self.headers.get("Host", "")
+        port = self.server.server_port
+        return (not DEMO and HOST in ("127.0.0.1","localhost")
+                and self.server.server_address[0] == "127.0.0.1"
+                and self.client_address[0] == "127.0.0.1"
+                and host in (f"localhost:{port}",f"127.0.0.1:{port}")
+                and self.headers.get("Origin","http://"+host)=="http://"+host
+                and self.headers.get("Sec-Fetch-Site","none") in ("none","same-origin"))
 
-        if path.startswith("/pdf/"):
-            from urllib.parse import unquote
-            rel = unquote(path[5:].lstrip("/"))
-            target = os.path.abspath(os.path.join(PAPERS_DIR, rel))
-            if not target.startswith(os.path.abspath(PAPERS_DIR)):
+    def context(self, workspace, *, legacy=False):
+        if legacy and workspace == "literature" and store.STORE_DIR != store.DEFAULT_STORE_DIR:
+            # Embedders can supply an alternate standalone library via the original roots.
+            return None
+        return workspaces.WorkspaceContext(workspace, Path(ROOT).resolve())
+
+    def do_GET(self):
+        url = urlsplit(self.path)
+        path, query = url.path, parse_qs(url.query)
+        try:
+            if path == "/api/study":
+                self.check_workspace("code", query.get("workspace", []))
+                if not self.local_study():
+                    return self.send_json({"error": "仅限本机学习"}, 403)
+                import study
+                return self.send_json(study.lesson())
+            if path == "/api/health":
+                settings = llm.snapshot()
+                vision = llm.channel_info(settings["vision"])
+                return self.send_json({
+                    "ok": True, "demo": DEMO, "usd_cny": llm.USD_CNY,
+                    "llm": {"model": llm.config()["model"], "base": llm.config()["base"],
+                            "key_set": llm.has_key()},
+                    "zhihu": zhihu.quota_hint(), "brand": "StudyOne",
+                    "workspaces": list(workspaces.WORKSPACES),
+                    "vision": {key: vision[key] for key in ("channel", "model", "ready")},
+                    "config_revision": settings["revision"],
+                })
+            if path == "/api/settings":
+                return self.send_json(llm.settings_info())
+            if path == "/api/settings/subscription/status":
+                if not self.local_study():
+                    return self.send_json({"error": "仅限本机使用"}, 403)
+                import subscription
+                return self.send_json(subscription.status(query.get("refresh_models") == ["1"]))
+            if path == "/api/asr/status":
+                if not self.local_study():
+                    return self.send_json({"error": "语音引擎仅限本机同源使用"}, 403)
+                import asr_service
+                return self.send_json(asr_service.service().status())
+            if path == "/api/workspaces/summary":
+                return self.send_json(self.workspace_summary())
+            if path in ("/api/legacy/library", "/api/legacy/preview", "/api/legacy/pdf"):
+                if not self.local_study():
+                    return self.send_json({"error": "旧库仅限本机"}, 403)
+                root = Path(ROOT)
+                if path.endswith("/library"):
+                    return self.send_json({"items": workspaces.legacy_library(root)})
+                item, full, record = workspaces.legacy_item(root, query.get("path", [""])[0])
+                if path.endswith("/pdf"):
+                    return self.send_file(full)
+                summary = (record or {}).get("summary") or {}
+                return self.send_json({**item, "overview": {key: summary[key] for key in
+                                       ("worth_reading", "overview") if key in summary}})
+            if path.startswith("/api/tasks"):
+                return self.task_get(path, query)
+            if path.startswith("/api/workspaces/"):
+                _, _, _, ws, *pieces = path.split("/")
+                context = self.context(ws)
+                self.check_workspace(ws, query.get("workspace", []))
+                if ws == "code":
+                    if not self.local_study():
+                        return self.send_json({"error": "仅限本机学习"}, 403)
+                    return self.code_get(context, pieces, query)
+                token = workspaces.ACTIVE.set(context)
+                try:
+                    if pieces == ["documents"]:
+                        return self.send_json({"documents": list_papers()})
+                    if len(pieces) == 2 and pieces[0] == "pdf":
+                        return self.send_file(context.resolve(pieces[1])[1])
+                finally:
+                    workspaces.ACTIVE.reset(token)
+            if path in ("/api/papers", "/api/library") or path.startswith("/pdf/"):
+                self.check_workspace("literature", query.get("workspace", []))
+                context = self.context("literature", legacy=True)
+                token = workspaces.ACTIVE.set(context)
+                try:
+                    if path == "/api/papers":
+                        return self.send_json({"papers": list_papers()})
+                    if path == "/api/library":
+                        return self.send_json({"library": store.library()})
+                    rel = unquote(path[5:].lstrip("/"))
+                    if context:
+                        return self.send_file(context.resolve(path=rel)[1])
+                    target = (Path(PAPERS_DIR) / rel).resolve()
+                    if not target.is_relative_to(Path(PAPERS_DIR).resolve()) or target.suffix.lower() != ".pdf":
+                        raise ValueError("PDF 路径无效")
+                    return self.send_file(target)
+                finally:
+                    workspaces.ACTIVE.reset(token)
+            if path.startswith("/api/"):
+                return self.send_json({"error": "unknown api"}, 404)
+            if path in ("/", "/index.html"):
+                path = "/index.html" if (Path(WEB_DIR) / "index.html").is_file() else "/reader.html"
+            elif path in ("/literature", "/books"):
+                path = "/reader.html"
+            elif path == "/code":
+                path = "/code.html" if (Path(WEB_DIR) / "code.html").is_file() else "/study.html"
+            target = (Path(WEB_DIR) / path.lstrip("/")).resolve()
+            if not target.is_relative_to(Path(WEB_DIR).resolve()):
                 return self.send_json({"error": "forbidden"}, 403)
             return self.send_file(target)
+        except KeyError as exc:
+            self.send_json({"error": str(exc)}, 404)
+        except (ValueError, OSError) as exc:
+            self.send_json({"error": str(exc)}, 400)
 
-        if path in ("/", "", "/index.html"):
-            path = "/reader.html"
-        target = os.path.abspath(os.path.join(WEB_DIR, path.lstrip("/")))
-        if not target.startswith(WEB_DIR):
-            return self.send_json({"error": "forbidden"}, 403)
-        self.send_file(target)
+    @staticmethod
+    def check_workspace(workspace, claims):
+        if any(claim != workspace for claim in claims):
+            raise ValueError("工作区声明冲突")
+
+    def workspace_summary(self):
+        import study
+        tasks = task_pool().summaries()
+        result = {}
+        for ws in workspaces.WORKSPACES:
+            context = self.context(ws)
+            if ws == "code":
+                rows = study.sessions(context) if self.local_study() else []
+                item = {"course_count": len(study.courses()), "active_sessions": len(rows),
+                        "recent": [{"course_id": row["course_id"], "session_id": row["session_id"]}
+                                   for row in rows[:5]]}
+            else:
+                rows = context.documents()
+                item = {"doc_count": len(rows),
+                        "recent": [{k: row[k] for k in ("doc_id", "name", "updated")} for row in rows[:5]]}
+            item["tasks"] = {state: sum(row["workspace"] == ws and row["status"] == state for row in tasks)
+                             for state in ("queued", "running", "failed")}
+            result[ws] = item
+        root = Path(ROOT)
+        return {"workspaces": result,
+                "legacy": {"available": (root / "papers").is_dir(),
+                           "pdf_count": sum(p.suffix.lower() == ".pdf" for p in (root / "papers").rglob("*")),
+                           "store_count": len(list((root / "store").glob("*.json")))}}
+
+    def task_get(self, path, query):
+        if not self.local_study():
+            return self.send_json({"error": "仅限本机任务"}, 403)
+        workspace = query.get("workspace", [None])[0]
+        if workspace is not None and workspace not in workspaces.WORKSPACES:
+            raise ValueError("工作区无效")
+        if path == "/api/tasks":
+            return self.send_json({"tasks": task_pool().summaries(workspace)})
+        parts = path.split("/")
+        if len(parts) == 4 and parts[2] == "tasks":
+            cursor = int(query.get("cursor", ["0"])[0])
+            if cursor < 0:
+                raise ValueError("游标无效")
+            return self.send_json(task_pool().detail(parts[3], cursor, workspace))
+        return self.send_json({"error": "unknown api"}, 404)
+
+    def code_get(self, context, parts, query):
+        import study
+        course = query.get("course", [None])[0]
+        if parts == ["courses"]:
+            courses = study.courses()
+            for name, entry in courses.items():
+                entry["sources"] = study.references(name)
+            graph = study.skill_graph(context)
+            for node in graph["nodes"]:
+                cid = node["course_id"]
+                if cid not in courses:
+                    spec = study._resolve_course_spec(context, cid)
+                    courses[cid] = {
+                        "title": spec["title"],
+                        "fields": spec["fields"],
+                        "node_id": spec["node_id"],
+                        "steps": spec["steps"],
+                        "default_step_index": spec["default_step_index"],
+                        "preset": spec["preset"],
+                        "sources": spec["sources"],
+                    }
+            sessions = study.sessions(context)
+            return self.send_json({"courses": courses, "sessions": [
+                {k: row[k] for k in ("session_id", "course_id", "topic_id", "revision", "updated_at")}
+                for row in sessions], "learning": study.learning_resources(),
+                "skill_graph": graph,
+                "config_revision": llm.snapshot()["revision"]})
+        if parts == ["source"]:
+            return self.send_json(study.source_excerpt(course, query.get("ref", [None])[0],
+                                                       query.get("content_sha", [None])[0], context=context))
+        if parts == ["sessions"]:
+            if course is not None:
+                study._resolve_course_spec(context, course)
+            return self.send_json({"sessions": study.sessions(context, course)})
+        if parts == ["roadmap"]:
+            return self.send_json(study.skill_graph(context))
+        if len(parts) == 3 and parts[0] == "sessions" and parts[2] == "export-markdown":
+            markdown = study.export_markdown(study.session(context, parts[1])).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/markdown; charset=utf-8")
+            self.send_header("Content-Disposition", 'attachment; filename="studyone-checkpoint.md"')
+            self.send_header("Content-Length", str(len(markdown)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(markdown)
+            return
+        return self.send_json({"error": "unknown api"}, 404)
 
     def handle_upload(self):
         import tempfile
@@ -473,6 +695,9 @@ class Handler(SimpleHTTPRequestHandler):
             except Exception:
                 return self.send_json({"error": "文件不是可读取的完整 PDF"}, 400)
 
+            context = workspaces.ACTIVE.get()
+            if context:
+                return self.send_json(context.publish(name, io.BytesIO(data)))
             os.makedirs(IMPORT_DIR, exist_ok=True)
             stem, ext = os.path.splitext(name)
             # Keep incomplete files out of PDF listings. Serialize publication so two
@@ -502,22 +727,285 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception as exc:
             return self.send_json({"error": "上传失败：%s" % exc}, 500)
 
+    def request_json(self, limit=24 * 1024 * 1024):
+        size = int(self.headers.get("Content-Length") or 0)
+        if not 0 <= size <= limit:
+            raise ValueError("请求大小无效")
+        body = self.rfile.read(size)
+        if len(body) != size:
+            raise ValueError("请求内容不完整")
+        data = json.loads(body.decode("utf-8") or "{}")
+        if not isinstance(data, dict):
+            raise ValueError("请求必须为对象")
+        return data
+
     def do_POST(self):
-        route = self.path.split("?")[0]
+        import study
+        url = urlsplit(self.path)
+        route = url.path
+        query = parse_qs(url.query)
+        namespace = route.startswith("/api/workspaces/")
+        ws = "code" if route == "/api/study" else "literature"
+        parts = []
+        context_token = doc_token = cfg_token = deadline_token = None
+        try:
+            origin = self.headers.get("Origin")
+            site = self.headers.get("Sec-Fetch-Site", "none")
+            if site not in ("none", "same-origin") or (origin is not None and origin not in (
+                    "http://" + self.headers.get("Host", ""),
+                    "https://" + self.headers.get("Host", ""))):
+                return self.send_json({"error": "拒绝跨站请求"}, 403)
+            if namespace:
+                _, _, _, ws, *parts = route.split("/")
+                context = Handler.context(self, ws)
+                route = "/api/" + "/".join(parts)
+                if route == "/api/delete":
+                    route = "/api/paper/delete"
+            else:
+                context = Handler.context(self, ws, legacy=True)
+            Handler.check_workspace(ws, query.get("workspace", []))
+            context_token = workspaces.ACTIVE.set(context)
+            doc_token = workspaces.DOCUMENTS.set({})
+            snapshot = llm.snapshot()
+            cfg_token = llm._REQUEST_CONFIG.set(snapshot)
+            media_type = self.headers.get("Content-Type", "").split(";", 1)[0].lower()
+            form = route == "/api/export-notes" and media_type != "application/json"
+            if route == "/api/upload" or form:
+                if route == "/api/upload" and not self.local_study() and not DEMO:
+                    return self.send_json({"error": "本机文件操作需要同源请求"}, 403)
+                Handler.check_workspace(ws, [self.headers["X-Workspace"]] if "X-Workspace" in self.headers else [])
+                if ws == "code":
+                    raise ValueError("代码区不接收 PDF 操作")
+                return Handler.dispatch_post(self, route, {})
+            payload = Handler.request_json(self, 250000 if route == "/api/study" else 24 * 1024 * 1024)
+            Handler.check_workspace(ws, [payload["workspace"]] if "workspace" in payload else [])
+            if route == "/api/study":
+                return self.legacy_study(payload)
+            if namespace and ws == "code":
+                if not self.local_study():
+                    return self.send_json({"error": "仅限本机学习"}, 403)
+                return self.code_post(context, parts, payload, snapshot)
+            if route == "/api/import-legacy" and namespace:
+                if not self.local_study():
+                    return self.send_json({"error": "旧库导入仅限本机"}, 403)
+                paths = payload.get("legacy_paths", [payload.get("legacy_path")])
+                if not isinstance(paths, list) or not 1 <= len(paths) <= 100:
+                    raise ValueError("导入列表无效")
+                entries = [workspaces.legacy_item(context.root, path) for path in paths]
+                results = []
+                for item, full, record in entries:
+                    with full.open("rb") as source:
+                        result = context.publish(item["name"], source, record, item["sha"])
+                    results.append({**result, "legacy_path": item["legacy_path"]})
+                return self.send_json({"results": results})
+            if route.startswith("/api/tasks/") and route.endswith("/cancel"):
+                if not self.local_study():
+                    return self.send_json({"error": "仅限本机任务"}, 403)
+                task_id = route.split("/")[3]
+                requested = ws if namespace else query.get("workspace", [None])[0]
+                if requested is not None and requested not in workspaces.WORKSPACES:
+                    raise ValueError("工作区无效")
+                return self.send_json(task_pool().cancel(task_id, requested))
+            if route == "/api/asr/transcribe":
+                if namespace:
+                    return self.send_json({"error": "请使用全局语音接口"}, 404)
+                if not self.local_study():
+                    return self.send_json({"error": "语音引擎仅限本机同源使用"}, 403)
+                import asr_service
+                try:
+                    return self.send_json(asr_service.service().transcribe(payload))
+                except asr_service.AsrBusy as exc:
+                    return self.send_json({"error": str(exc)}, 429)
+                except asr_service.AsrUnavailable as exc:
+                    return self.send_json({"error": str(exc)}, 503)
+            if route == "/api/asr/unload":
+                if namespace:
+                    return self.send_json({"error": "请使用全局语音接口"}, 404)
+                if not self.local_study():
+                    return self.send_json({"error": "语音引擎仅限本机同源使用"}, 403)
+                import asr_service
+                return self.send_json(asr_service.service().unload())
+            if namespace and route in ("/api/settings", "/api/settings/test"):
+                return self.send_json({"error": "请使用全局设置接口"}, 404)
+            if route == "/api/settings":
+                if not self.local_study():
+                    return self.send_json({"error": "设置写入仅限本机"}, 403)
+                llm.save_settings(payload)
+                return self.send_json(llm.settings_info())
+            if route == "/api/settings/test":
+                channel = payload.get("channel", "text")
+                if channel not in ("text", "vision"):
+                    raise ValueError("模型通道无效")
+                if DEMO or (snapshot[channel].get("provider") and not self.local_study()):
+                    return self.send_json({"ok": False, "error": "此处无法测试模型通道"}, 403)
+                return self.send_json(llm.test_connection(channel))
+            vision = route in ("/api/figure", "/api/equation-read")
+            text_routes = {"/api/jump1", "/api/annotate", "/api/ask", "/api/ask-check",
+                           "/api/claim-check", "/api/explain", "/api/repro"}
+            calls_model = vision or route in text_routes or (route == "/api/compare" and payload.get("explain") is True)
+            if calls_model and snapshot["vision" if vision else "text"].get("provider") and not Handler.local_study(self):
+                return self.send_json({"error": "订阅仅限本机使用"}, 403)
+            if vision:
+                deadline_token = llm._DEADLINE.set(time.monotonic() + 360)
+            if namespace and payload.get("async") is True:
+                if route not in text_routes | {"/api/figure", "/api/equation-read", "/api/parse"}:
+                    raise ValueError("此操作暂不支持后台提交")
+                if not self.local_study():
+                    return self.send_json({"error": "仅限本机任务"}, 403)
+                return self.submit_document(context, route, payload)
+            return Handler.dispatch_post(self, route, payload)
+        except workspace_tasks.QueueFull as exc:
+            return self.send_json({"error": str(exc)}, 429)
+        except study.SessionConflict as exc:
+            return self.send_json({"error": str(exc)}, 409)
+        except KeyError as exc:
+            return self.send_json({"error": str(exc)}, 404)
+        except (ValueError, RuntimeError, OSError) as exc:
+            return self.send_json({"error": str(exc)}, 400)
+        finally:
+            for variable, token in ((llm._DEADLINE, deadline_token), (llm._REQUEST_CONFIG, cfg_token),
+                                    (workspaces.DOCUMENTS, doc_token), (workspaces.ACTIVE, context_token)):
+                if token is not None:
+                    variable.reset(token)
+
+    def submit_document(self, context, route, payload):
+        doc_id, _, _ = document(payload)
+        generation = workspaces.DOCUMENTS.get()[doc_id]
+
+        def perform(task):
+            workspaces.TASK.set(task)
+            llm._TASK_CANCEL.set(task.cancelled)
+
+            def respond(result, code=200):
+                if code >= 400:
+                    raise ValueError(result.get("error", "任务失败"))
+                return result
+            handler = copy.copy(self)
+            handler.send_json = respond
+            return handler.dispatch_post(route, payload)
+
+        task = task_pool().submit(context.workspace, route.removeprefix("/api/"), perform,
+                                  doc_id=doc_id, doc_generation=generation)
+        return self.send_json({"task_id": task.task_id}, 202)
+
+    def code_post(self, context, parts, payload, snapshot):
+        import study
+        if parts == ["roadmap"]:
+            study.save_roadmap(context, payload)
+            return self.send_json(study.skill_graph(context))
+        if parts == ["sessions"]:
+            return self.send_json(study.save_session(context, payload))
+        if len(parts) == 3 and parts[0] == "sessions":
+            if parts[2] == "import-browser":
+                return self.send_json(study.import_browser(context, parts[1], payload))
+            if parts[2] == "confirm-outline":
+                return self.send_json(study.confirm_outline(context, parts[1], payload))
+            if parts[2] == "start":
+                mode = payload.get("mode") or "checkpoint"
+                if mode not in ("checkpoint", "llm"):
+                    raise ValueError("开讲模式无效")
+                if mode == "llm" and payload.get("config_revision") != snapshot["revision"]:
+                    raise study.SessionConflict("模型配置已变化，请刷新")
+                row = study.session(context, parts[1])
+                if payload.get("revision") is not None and payload.get("revision") != row["revision"]:
+                    raise study.SessionConflict("会话已变化，请刷新")
+                pool = task_pool()
+                with workspaces.LOCK:
+                    existing = study.get_active_start_task(row["session_id"], row["revision"], pool)
+                    if existing:
+                        return self.send_json({"task_id": existing, "reused": True}, 202)
+                    def perform(task):
+                        llm._TASK_CANCEL.set(task.cancelled)
+                        try:
+                            return study.start_lesson_session(context, row, task, mode=mode)
+                        finally:
+                            study.clear_start_task(row["session_id"], row["revision"], task.task_id)
+
+                    token = llm._DEADLINE.set(time.monotonic() + 180)
+                    try:
+                        task = pool.submit("code", "tutor-start", perform)
+                        study.register_start_task(row["session_id"], row["revision"], task.task_id)
+                        return self.send_json({"task_id": task.task_id, "reused": False}, 202)
+                    finally:
+                        llm._DEADLINE.reset(token)
+            if parts[2] == "chat":
+                if payload.get("config_revision") != snapshot["revision"]:
+                    raise study.SessionConflict("模型配置已变化，请刷新")
+                row = study.session(context, parts[1])
+                if payload.get("revision") is not None and payload.get("revision") != row["revision"]:
+                    raise study.SessionConflict("会话已变化，请刷新")
+                message, choice = payload.get("message"), payload.get("help_choice")
+                def perform(task):
+                    llm._TASK_CANCEL.set(task.cancelled)
+                    return study.coach_session(context, row, message, choice, task)
+
+                token = llm._DEADLINE.set(time.monotonic() + 180)
+                try:
+                    task = task_pool().submit("code", "tutor", perform)
+                    return self.send_json({"task_id": task.task_id}, 202)
+                finally:
+                    llm._DEADLINE.reset(token)
+        return self.send_json({"error": "unknown api"}, 404)
+
+    def legacy_study(self, payload):
+        import study
+        if not self.local_study():
+            return self.send_json({"error": "仅限本机学习"}, 403)
+        if self.headers.get("X-Study") != "1" or not payload:
+            return self.send_json({"error": "请求无效"}, 400)
+        if not _LEGACY_TUTOR_LIMIT.acquire(blocking=False):
+            return self.send_json({"error": "导师连接已满"}, 429)
+        cancelled = threading.Event()
+        token = llm._TASK_CANCEL.set(cancelled)
+        try:
+            self.connection.settimeout(15)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+
+            def emit(**event):
+                try:
+                    self.wfile.write((json.dumps(event) + "\n").encode())
+                    self.wfile.flush()
+                except (ConnectionError, socket.timeout):
+                    cancelled.set()
+                    raise
+
+            try:
+                emit(answer=study.coach(payload, lambda text: emit(delta=text)))
+            except (ConnectionError, socket.timeout):
+                self.close_connection = True
+            except Exception as exc:
+                try:
+                    emit(error=str(exc))
+                except (ConnectionError, socket.timeout):
+                    self.close_connection = True
+        finally:
+            llm._TASK_CANCEL.reset(token)
+            _LEGACY_TUTOR_LIMIT.release()
+
+    def dispatch_post(self, route, payload):
         if route == '/api/export-notes':
             from urllib.parse import parse_qs, quote
             try:
                 length=int(self.headers.get('Content-Length') or 0)
                 if not 0 < length <= 12*1024*1024:
                     raise ValueError('导出内容大小无效')
-                fields=parse_qs(self.rfile.read(length).decode('utf-8'))
+                fields = ({key: [str(payload.get(key, ""))] for key in ("name", "content")}
+                          if self.headers.get("Content-Type", "").split(";", 1)[0].lower() == "application/json"
+                          else parse_qs(self.rfile.read(length).decode("utf-8")))
+                context = workspaces.ACTIVE.get()
+                Handler.check_workspace(context.workspace if context else "literature",
+                                        fields.get("workspace", []))
                 name=fields.get('name',[''])[0].replace('\\','/').split('/')[-1]
                 ext=os.path.splitext(name)[1].lower()
                 if ext not in ('.md','.html'):raise ValueError('导出格式无效')
                 body=('\ufeff'+fields.get('content',[''])[0]).encode('utf-8')
                 self.send_response(200)
                 self.send_header('Content-Type','text/html; charset=utf-8' if ext=='.html' else 'text/markdown; charset=utf-8')
-                self.send_header('Content-Disposition',"attachment; filename=paperprism-notes%s; filename*=UTF-8''%s" % (ext,quote(name,safe='')))
+                self.send_header('Content-Disposition',"attachment; filename=studyone-notes%s; filename*=UTF-8''%s" % (ext,quote(name,safe='')))
                 self.send_header('Content-Length',str(len(body)))
                 self.send_header('Cache-Control','no-store')
                 self.end_headers();self.wfile.write(body)
@@ -531,8 +1019,6 @@ class Handler(SimpleHTTPRequestHandler):
                          "/api/settings", "/api/settings/test", "/api/figure", "/api/claim-check", "/api/ask-check"):
             return self.send_json({"error": "unknown api"}, 404)
         try:
-            n = int(self.headers.get("Content-Length") or 0)
-            payload = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
             if route == '/api/table-region':
                 _, full, _ = paper_sha(payload)
                 return self.send_json(table_reader.read_region(full, payload))
@@ -622,15 +1108,6 @@ class Handler(SimpleHTTPRequestHandler):
                 with _STORE_LOCK:
                     store.merge(sha,{'paragraph_explanation':result},path=rel)
                 return self.send_json({'explanation':result,'cached':False})
-            if route == "/api/settings":
-                if DEMO:
-                    return self.send_json({"error": "演示实例已锁定模型设置"}, 403)
-                llm.save_settings(payload)
-                return self.send_json(llm.settings_info())
-            if route == "/api/settings/test":
-                if DEMO:
-                    return self.send_json({"ok": False, "error": "演示实例已锁定模型设置"})
-                return self.send_json(llm.test_connection())
             if route == "/api/parse":
                 return self.send_json(parse_cached(payload))
             if route == "/api/zhihu":
@@ -722,15 +1199,14 @@ class Handler(SimpleHTTPRequestHandler):
                 "meta": meta,
             })
         except Exception as exc:
-            traceback.print_exc()
-            self.send_json({"error": str(exc)}, 400)
+            return self.send_json({"error": str(exc)}, 400)
 
 
 def main():
     addr = (HOST, PORT)
+    task_pool()
     srv = ThreadingHTTPServer(addr, Handler)
-    print("PaperPrism backend  ->  http://%s:%d" % addr)
-    print("papers/ 里有 %d 篇 PDF" % len(list_papers()))
+    print("StudyOne backend  ->  http://%s:%d" % addr)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
