@@ -1,15 +1,24 @@
 import json
 import threading
 import unittest
+import tempfile
 from unittest.mock import patch
 from urllib.request import Request, build_opener, ProxyHandler
 
 import llm
 import server
 import study
+from tools.tutor_test_support import tutor_fixture
 
 
 class StudyTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        tutor_patch = patch.object(study, "ROOT", tutor_fixture(directory.name))
+        tutor_patch.start()
+        self.addCleanup(tutor_patch.stop)
+
     def test_no_api_fallback(self):
         with patch.object(llm, "_SETTINGS", {"provider":"cli","key":"unused"}), \
              patch("subscription.run", side_effect=RuntimeError("quota")), \

@@ -16,13 +16,18 @@ import study
 import subscription
 import workspace_store as ws
 from workspace_tasks import QueueFull, TaskPool
+from tools.tutor_test_support import tutor_fixture
 
 
 class StudyOneTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
-        self.root = Path(self.directory.name)
+        self.root = Path(self.directory.name).resolve()
+        fixture = tutor_fixture(self.root / "tutor-fixture")
+        tutor_patch = patch.object(study, "ROOT", fixture)
+        tutor_patch.start()
+        self.addCleanup(tutor_patch.stop)
         (self.root / "papers").mkdir()
         (self.root / "store").mkdir()
         self.original = self.root / "papers" / "old.pdf"

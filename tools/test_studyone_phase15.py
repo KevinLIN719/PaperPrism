@@ -21,6 +21,7 @@ import server
 import study
 import workspace_store as ws
 import workspace_tasks as wt
+from tools.tutor_test_support import tutor_fixture
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -38,7 +39,12 @@ def make_pcm_wav(duration_s=0.5, rate=16000, channels=1, sampwidth=2):
 
 class Phase15Tests(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="studyone-p15-"))
+        self.tmp = Path(tempfile.mkdtemp(prefix="studyone-p15-")).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.tutor_root = tutor_fixture(self.tmp / "tutor-fixture")
+        tutor_patch = patch.object(study, "ROOT", self.tutor_root)
+        tutor_patch.start()
+        self.addCleanup(tutor_patch.stop)
         self.root = self.tmp / "root"
         (self.root / "papers").mkdir(parents=True)
         (self.root / "store").mkdir(parents=True)
@@ -69,9 +75,9 @@ class Phase15Tests(unittest.TestCase):
         self.fail(f"task {task_id} timed out")
 
     def test_d1_checkpoint_start_dedup_progress_and_readonly_originals(self):
-        d1_file = ROOT / "docs/tutor/modules/D1/main.md"
-        tree_file = ROOT / "docs/learning/TECH_TREE.md"
-        matrix_file = ROOT / "docs/learning/SKILL_MATRIX.md"
+        d1_file = self.tutor_root / "docs/tutor/modules/D1/main.md"
+        tree_file = self.tutor_root / "docs/learning/TECH_TREE.md"
+        matrix_file = self.tutor_root / "docs/learning/SKILL_MATRIX.md"
         before_hashes = {
             p: sha256(p.read_bytes()).hexdigest() for p in (d1_file, tree_file, matrix_file)
         }
