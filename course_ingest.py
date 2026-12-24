@@ -248,6 +248,84 @@ def _validate_graph(nodes, edges):
     return result
 
 
+def _format_stage_title(stage_id, hint=""):
+    match = re.fullmatch(r"stage-(\d+)", str(stage_id or ""), re.IGNORECASE)
+    prefix = f"阶段 {match[1]}" if match else str(stage_id or "阶段 1")
+    clean = str(hint or "").strip()
+    if clean:
+        if clean.startswith(prefix) or re.match(r"^阶段\s*\d+", clean):
+            return clean[:60]
+        return f"{prefix} · {clean}"[:60]
+    return prefix
+
+
+def _existing_skill_context(track, exclude_lec_id=None):
+    with track.release() as (_, _, graph):
+        stages_meta = graph.get("stages_meta") if isinstance(graph.get("stages_meta"), dict) else {}
+        nodes, stages = [], {}
+        for row in graph.get("nodes", []):
+            if exclude_lec_id and row.get("lec_id") == exclude_lec_id:
+                continue
+            sid = row.get("stage_id") or "stage-1"
+            st_meta = stages_meta.get(sid) if isinstance(stages_meta.get(sid), dict) else {}
+            st_title = str(row.get("stage_title") or st_meta.get("title") or "").strip() or _format_stage_title(sid, row.get("title", "")[:18])
+            nodes.append({"node_id": row["node_id"], "title": row.get("title", ""), "stage_id": sid, "stage_title": st_title})
+            st = stages.setdefault(sid, {"stage_id": sid, "stage_title": st_title, "reason": str(st_meta.get("reason") or ""), "node_titles": []})
+            st["node_titles"].append(row.get("title", ""))
+        return {"stages": list(stages.values()), "nodes": nodes[:40]}
+
+
+def _infer_stage_recommendation(track, lec_id, draft):
+    ctx = _existing_skill_context(track, exclude_lec_id=lec_id)
+    nodes = draft.get("nodes") or []
+    existing_by_id = {n["node_id"]: n for n in ctx["nodes"]}
+    draft_by_id = {n["node_id"]: n for n in nodes}
+    core_hint = (nodes[0].get("title") or draft.get("title") or "")[:18] if nodes else (draft.get("title") or "")[:18]
+
+    rec_id = draft.get("recommended_stage_id")
+    rec_title = draft.get("recommended_stage_title")
+    rec_reason = draft.get("stage_reason")
+    source = "ai" if rec_id else "inferred"
+
+    if not rec_id:
+        if not ctx["stages"]:
+            rec_id = "stage-1"
+            rec_title = _format_stage_title(rec_id, core_hint)
+            rec_reason = "当前课程空间的首个知识阶段，作为后续讲次的前置基础。"
+        else:
+            nums = [int(m[1]) for st in ctx["stages"] if (m := re.fullmatch(r"stage-(\d+)", st["stage_id"], re.IGNORECASE))]
+            next_num = (max(nums) + 1) if nums else (len(ctx["stages"]) + 1)
+            prev = ctx["stages"][-1]
+            rec_id = f"stage-{next_num}"
+            rec_title = _format_stage_title(rec_id, core_hint)
+            rec_reason = f"承接「{prev['stage_title']}」，本讲推进到「{core_hint or draft.get('title', '新主题')}」的新阶段知识点。"
+    else:
+        rec_title = _format_stage_title(rec_id, rec_title or core_hint)
+        if not rec_reason:
+            rec_reason = f"AI 结合已有技能树判定归入「{rec_title}」。"
+
+    prereq_links = []
+    for edge in draft.get("edges") or []:
+        src, dst = edge.get("from"), edge.get("to")
+        if src in existing_by_id and dst in draft_by_id:
+            prereq_links.append({
+                "from_id": src,
+                "from_title": existing_by_id[src]["title"],
+                "from_stage": existing_by_id[src]["stage_title"],
+                "to_id": dst,
+                "to_title": draft_by_id[dst]["title"],
+            })
+
+    return {
+        "stage_id": rec_id,
+        "stage_title": rec_title,
+        "stage_reason": rec_reason,
+        "source": source,
+        "prereq_links": prereq_links,
+        "existing_stages": [{"stage_id": s["stage_id"], "stage_title": s["stage_title"]} for s in ctx["stages"]],
+    }
+
+
 def framework(track, lec_id, *, version=None, draft=False):
     lecture = track.lecture(lec_id)
     if draft:
@@ -265,6 +343,8 @@ def framework(track, lec_id, *, version=None, draft=False):
     data = read_json(path)
     if not data:
         raise CourseError("课程框架不存在", 404, "framework_missing")
+    if draft:
+        return {**data, "stage_recommendation": _infer_stage_recommendation(track, lec_id, data)}
     return data
 
 
@@ -277,7 +357,11 @@ def confirm_framework(track, lec_id, payload):
         draft = framework(track, lec_id, draft=True)
         if draft["draft_version"] != expected:
             raise CourseError("草稿版本已变化", 409, "draft_conflict")
-        stage = identifier(payload.get("stage_id", "stage-1"), NODE_ID)
+        rec = draft.get("stage_recommendation") or _infer_stage_recommendation(track, lec_id, draft)
+        raw_stage = payload.get("stage_id") or rec.get("stage_id") or "stage-1"
+        stage = identifier(raw_stage, NODE_ID)
+        stage_title = text_field(payload.get("stage_title") or rec.get("stage_title") or "", 80) or _format_stage_title(stage)
+        stage_reason = text_field(payload.get("stage_reason") or rec.get("stage_reason") or "", 300)
         evidence = draft["evidence"]
         nodes = (_editor_nodes(payload["nodes"], evidence, bool(draft["video_asset_id"]))
                  if "nodes" in payload else draft["nodes"])
@@ -292,14 +376,19 @@ def confirm_framework(track, lec_id, payload):
         lecture = track.lecture(lec_id)
         destination = lecture / "published" / version / "framework.json"
         new_rows = [{"node_id": node["node_id"], "title": node["title"], "lec_id": lec_id,
-                     "stage_id": stage, "published_version": version} for node in nodes]
+                     "stage_id": stage, "stage_title": stage_title, "published_version": version} for node in nodes]
+        stages_meta = dict(graph.get("stages_meta") if isinstance(graph.get("stages_meta"), dict) else {})
+        if stage not in stages_meta or not stages_meta[stage].get("title"):
+            stages_meta[stage] = {"title": stage_title, "reason": stage_reason}
         manifest = {**published, lec_id: {
             "published_version": version, "draft_version": expected,
             "framework_path": destination.relative_to(track.state).as_posix(),
         }}
         atomic_json(track.context.isolated(destination), {**draft, "nodes": nodes, "edges": edges,
                                                             "published_version": version})
-        atomic_json(track.context.isolated(base / "graph.json"), {"nodes": prior_nodes + new_rows, "edges": edges})
+        atomic_json(track.context.isolated(base / "graph.json"), {
+            "nodes": prior_nodes + new_rows, "edges": edges, "stages_meta": stages_meta,
+        })
         atomic_json(track.context.isolated(base / "manifest.json"), manifest)
         atomic_json(track.state / "release.json", {
             "release_id": release_id, "published_at": time.time(),
@@ -348,14 +437,21 @@ class CourseIngestManager:
             base = track.lecture(lec_id)
             old = read_json(base / "manifest.json", {})
             token = None
+            regen_scope = None
             if retry:
                 token = text_field(payload.get("retry_token"), 120, required=True)
                 if old.get("retry_token") == token:
                     return self.status(track, lec_id)
+                raw_scope = payload.get("scope")
+                if raw_scope is not None:
+                    if raw_scope != "exercises":
+                        raise CourseError("重做范围无效")
+                    regen_scope = raw_scope
             if key in self.jobs:
                 raise CourseError("此讲次已有运行中的任务", 409, "ingest_active")
             if retry:
-                if old.get("status") not in RETRYABLE:
+                allowed = (RETRYABLE | {"draft_ready"}) if regen_scope == "exercises" else RETRYABLE
+                if old.get("status") not in allowed:
                     raise CourseError("讲次当前不可重试", 409, "retry_unavailable")
                 payload = old["inputs"]
             mode = payload.get("mode")
@@ -409,8 +505,14 @@ class CourseIngestManager:
                 })
             checkpoint_inputs = {**inputs, **checkpoint_options}
             checkpoint = _fingerprint([versions, checkpoint_inputs, signature, GENERATOR_VERSION])
-            if old.get("status") in RETRYABLE:
+            if old.get("status") in RETRYABLE or regen_scope == "exercises":
                 _bridge_legacy_checkpoints(track, base, old, checkpoint_inputs, versions, checkpoint)
+            if regen_scope == "exercises":
+                ckpt_dir = track.context.isolated(base / "checkpoints" / checkpoint)
+                if ckpt_dir.is_dir():
+                    for target_file in [ckpt_dir / "framework.json", *ckpt_dir.glob("ex_*.json")]:
+                        if not target_file.is_symlink():
+                            track.context.isolated(target_file).unlink(missing_ok=True)
             manifest = {**old, "track_id": track.track_id, "lec_id": lec_id, "title": title, "inputs": inputs,
                         "asset_ids": list(dict.fromkeys([*old.get("asset_ids", []),
                                                         *(a["asset_id"] for a in assets)])),
@@ -646,11 +748,28 @@ def _add_exercises(node, data):
     return {**node, "steps": [{**step, "exercises": by_step[step["id"]]} for step in node["steps"]]}
 
 
-def _compile_framework(run, units, evidence, has_video, checkpoints, status_path, status):
+def _compile_framework(run, units, evidence, has_video, checkpoints, status_path, status, *, meta_out=None):
     outline_path = checkpoints / "outline.json"
     _set_stage(status_path, status, "pass_c_outline", "正在编排知识框架大纲", 1)
     outline = read_json(outline_path)
     if outline is None:
+        existing = _existing_skill_context(run.track, exclude_lec_id=run.lecture)
+        existing_hint = ""
+        if existing["nodes"]:
+            stage_lines = "; ".join(f"{s['stage_id']}({s['stage_title']})" for s in existing["stages"][:10])
+            node_lines = "; ".join(f"{n['node_id']}:{n['title']}" for n in existing["nodes"][:25])
+            existing_hint = (
+                f"\n已有技能树阶段：{stage_lines}。"
+                f"已有节点（id:标题）：{node_lines}。"
+                "请结合已有技能树判断本讲所属 stage_id（延续已有阶段则复用其 stage_id，进入新主题则用下一个如 stage-2）、"
+                "stage_title（格式如「阶段 2 · 主题名」）、stage_reason（一句话说明与前序阶段的联系或差异），"
+                "并可在 external_edges（每项 {from: 已有node_id, to: 本讲node_id}）中标注跨讲前置关系。"
+            )
+        else:
+            existing_hint = (
+                "\n同时输出 stage_id（如 stage-1）、stage_title（格式如「阶段 1 · 核心主题名」）与 "
+                "stage_reason（一句话说明本阶段定位）。"
+            )
         data = _model(run.config, (
             "编排 4–8 个节点（材料不足可少于 4 个），每节点 3–6 个微步骤。"
             "优先选择可以解释、运用或练习的具体技术知识点；跳过课程宣传、教师介绍、行政通知和授课安排。"
@@ -662,19 +781,40 @@ def _compile_framework(run, units, evidence, has_video, checkpoints, status_path
             "输出 nodes 与 edges（每边含 from,to）。节点含 node_id,title,summary,unit_ids,steps。"
             "微步骤含 id,title,goal,unit_ids，节点和步骤编号用英数、下划线或连字符。"
             "节点和每个微步骤的 unit_ids 都必须是非空整数数组，例如 [0, 5]，仅引用输入中的 uid。"
-            "为每个微步骤只选择与其直接相关的知识单元。"
+            "为每个微步骤只选择与其直接相关的知识单元。" + existing_hint
         ), _bounded_units(units, 16000), max_tokens=4500, timeout=300)
         mapped, unit_ids_by_node = _outline_evidence(data.get("nodes"), units)
         nodes = _normalize_nodes(mapped, evidence, has_video, outline=True)
         if len(nodes) > 8 or any(len(node["steps"]) < 3 for node in nodes):
             raise CourseError("课程大纲超出节点或微步骤数量约束")
+        existing_ids = {n["node_id"] for n in existing["nodes"]}
+        local_ids = {n["node_id"] for n in nodes}
+        ext_edges = []
+        raw_ext = data.get("external_edges")
+        if isinstance(raw_ext, list):
+            for edge in raw_ext[:40]:
+                if isinstance(edge, dict) and edge.get("from") in existing_ids and edge.get("to") in local_ids:
+                    ext_edges.append({"from": edge["from"], "to": edge["to"]})
+        raw_sid = str(data.get("stage_id") or "").strip()
+        rec_sid = raw_sid if re.fullmatch(NODE_ID, raw_sid) else None
+        rec_stitle = text_field(data.get("stage_title") or "", 60) or None
+        rec_reason = text_field(data.get("stage_reason") or "", 240) or None
         outline = {"nodes": nodes, "edges": _validate_graph(nodes, data.get("edges", [])),
-                   "unit_ids_by_node": unit_ids_by_node}
+                   "unit_ids_by_node": unit_ids_by_node, "external_edges": ext_edges,
+                   "recommended_stage_id": rec_sid, "recommended_stage_title": rec_stitle,
+                   "stage_reason": rec_reason}
         if run.cancelled.is_set():
             return None
         atomic_json(outline_path, outline)
     if run.cancelled.is_set():
         return None
+    if isinstance(meta_out, dict):
+        meta_out.update({
+            "recommended_stage_id": outline.get("recommended_stage_id"),
+            "recommended_stage_title": outline.get("recommended_stage_title"),
+            "stage_reason": outline.get("stage_reason"),
+            "external_edges": outline.get("external_edges") or [],
+        })
 
     outline_nodes = outline["nodes"]
     total = len(outline_nodes)
@@ -699,7 +839,11 @@ def _compile_framework(run, units, evidence, has_video, checkpoints, status_path
                 "只为当前节点出题。返回 steps 数组，每项含现有 step_id 和 exercises。"
                 "每个微步骤出一道题，包含 exercise_id,kind,prompt,options,hints,reference_answer,explanation。"
                 "kind 取 choice/fill/trace/code/counterexample。exercise_id 在本节点内唯一。"
-                "提示、参考答案及解析使用简短文本；非选择题的 options 为空数组。"
+                "题干（prompt）与选择题选项（options）必须统一使用英文出题，严格保留课件和授课中的原始英文专业术语；"
+                "禁止出死记硬背的术语列表填空、课程目录/主题顺序背诵或空泛概念罗列题，必须聚焦原理理解、机制对比、代码追踪、反例改错或具体场景应用；"
+                "若题目涉及阅读、追踪或修改某段具体代码，请在 prompt 中用 Markdown 代码块（```java ... ``` 等）附上所需的最简完整代码片段；"
+                "提示（hints）、参考答案（reference_answer）与解析（explanation）使用中英混合（中文讲解思路，关键术语与代码保留英文原词）。"
+                "非选择题的 options 为空数组。"
             ), _bounded_units(selected, 10000, node=_exercise_model_node(node)),
                 max_tokens=3000, timeout=240)
             completed, = _normalize_nodes([_add_exercises(node, data)], evidence, has_video)
@@ -795,7 +939,8 @@ def _build(run, row):
     draft = read_json(artifact)
     if draft is None:
         has_video = bool(row["inputs"]["video_asset_id"] and pairing == "matched")
-        compiled = _compile_framework(run, units, evidence, has_video, checkpoints, status_path, status)
+        stage_meta = {}
+        compiled = _compile_framework(run, units, evidence, has_video, checkpoints, status_path, status, meta_out=stage_meta)
         if compiled is None or run.cancelled.is_set():
             return
         nodes, edges = compiled
@@ -805,9 +950,15 @@ def _build(run, row):
         for node in nodes:
             node["node_id"] = mapping[node["node_id"]]
         edges = [{"from": mapping[edge["from"]], "to": mapping[edge["to"]]} for edge in edges]
+        for ext in stage_meta.get("external_edges") or []:
+            if ext.get("to") in mapping:
+                edges.append({"from": ext["from"], "to": mapping[ext["to"]]})
         draft = dict(lec_id=run.lecture, draft_version=uuid4().hex, title=row["title"], nodes=nodes, edges=edges,
                      evidence=evidence, knowledge_units=units, verify_points=verify,
                      exam_notice=[unit for unit in units if unit["source"] == "exam_notice"],
+                     recommended_stage_id=stage_meta.get("recommended_stage_id"),
+                     recommended_stage_title=stage_meta.get("recommended_stage_title"),
+                     stage_reason=stage_meta.get("stage_reason"),
                      pass_b_status=row["pass_b_status"], pairing_status=pairing, pairing_notes=notes,
                      pdf_asset_id=row["inputs"]["pdf_asset_id"], video_asset_id=row["inputs"]["video_asset_id"])
         atomic_json(artifact, draft)

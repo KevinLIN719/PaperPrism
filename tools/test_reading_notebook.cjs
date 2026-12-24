@@ -11,7 +11,7 @@ assert.equal(entries[0].detail,'old quote');
 assert.equal(ctx.filterNotebook(entries,'','OLD').length,1);
 assert.equal(ctx.filterNotebook(entries,'个人批注','old').length,0);
 assert.equal(ctx.filterNotebook(entries,'','Ｆｉｇｕｒｅ').length,1);
-assert.equal(ctx.filterNotebook(entries,'','answer')[0].kind,'追问');
+assert.equal(ctx.filterNotebook(entries,'','answer')[0].kind,'讨论');
 const tagged=[{kind:'待解决',text:'模型',record:{tags:['ＬＬＭ','LLM','视觉']}},
   {kind:'独立笔记',text:'模型',record:{tags:['LLM应用','视觉']}}];
 assert.equal(ctx.notebookTags(tagged).get('llm').count,1);

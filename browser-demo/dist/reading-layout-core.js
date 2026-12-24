@@ -1,8 +1,8 @@
 /* Layout data contains only module identifiers and UI preferences. */
 (function(global){
   'use strict';
-  const names={sum:'概览',route:'路线',para:'本段',figure:'图表',ask:'追问',notes:'笔记'};
-  const extras={terms:'术语表',zhihu:'知乎拓展',kanshan:'看山助手',box:'框选按钮',rerun:'重算按钮'};
+  const names={sum:'概览',route:'路线',para:'本段',figure:'图表',ask:'讨论',notes:'笔记'};
+  const extras={terms:'术语表',zhihu:'知乎拓展',kanshan:'伴读助手',box:'框选按钮',rerun:'重算按钮',translate:'即时翻译'};
   const ids=Object.keys(names);
   const presets=[
     {name:'标准阅读',left:[],right:ids,off:[],width:[330,460]},

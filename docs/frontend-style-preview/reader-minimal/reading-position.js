@@ -59,7 +59,8 @@ function loadReadingPosition() {
   $('#resume-reading').hidden=true;
   $('#resume-reading').onclick=null;
   if (!state.sha || !state.doc) return;
-  positionKey='paperprism-position:'+state.sha;
+  const ws = globalThis.StudyOneWorkspace;
+  positionKey = ws ? ws.storageKey('position', state.sha) : 'paperprism-position:' + state.sha;
   let anchor;
   try { anchor=JSON.parse(localStorage.getItem(positionKey)); } catch { return; }
   if (!validReadingPosition(anchor,state.doc.numPages)) return;

@@ -1,10 +1,10 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const storage=new Map();
-const sample={id:'sample',file:'sample.pdf',parse:{paras:[]},annots:{},figure:{id:'fig'},ask:{record:{id:'ask'}}};
+const sample={id:'sample',file:'sample.pdf',parse:{paras:[]},annots:{},discussion:{id:'demo-sample',messages:[{id:'ask'}]}};
 const originalFetch=async url=>new Response(JSON.stringify(url==='./catalog.json'?[{id:'sample'}]:sample));
 const context={window:{fetch:originalFetch},Response,URL,TextEncoder,location:{href:'https://example.test/'},localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)}};
 vm.createContext(context);
-vm.runInContext(fs.readFileSync('browser-demo/dist/demo-adapter.js','utf8'),context);
+vm.runInContext(fs.readFileSync('tools/demo/demo-adapter.js','utf8'),context);
 async function api(route,body={}){const response=await context.window.fetch('/api/'+route,{body:JSON.stringify({path:'sample',...body})});return {status:response.status,data:await response.json()}}
 (async()=>{
   for(const kind of ['note','formula','clip','question','review'])assert.equal((await api('store',{entry:{id:kind,kind,text:'saved',tags:['tag']}})).status,200);

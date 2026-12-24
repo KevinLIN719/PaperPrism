@@ -612,6 +612,7 @@ def _quick_lectures(directory, anchor_root, protected_items):
             if not (t_path and p_path):
                 continue
             title = re.sub(r"\.(md|txt)$", "", t_path.name, flags=re.IGNORECASE)
+            p_path = _prefer_specific_pdf(p_path, title, anchor_root, protected_items)
             results.append({
                 "course": course_root.name or directory.name,
                 "title": title,
@@ -630,6 +631,40 @@ _LEC_NUM_RE = re.compile(
     r"(?:lecture|lec|lesson|week|wk|topic|chapter|chap|ch|unit|lab|第)\s*[_-]?\s*0*(\d{1,3})",
     re.IGNORECASE,
 )
+_COMBINED_PDF_RE = re.compile(r"(to\d|all|full|complete|合集|汇总|\d+[-_]\d+)", re.IGNORECASE)
+
+
+def _prefer_specific_pdf(pdf_path, title, anchor_root, protected_items):
+    """When pairing points to a combined multi-topic PDF, prefer a dedicated same-number PDF if present."""
+    if not pdf_path or not _COMBINED_PDF_RE.search(pdf_path.stem):
+        return pdf_path
+    key = _lecture_match_key(title)
+    if not key or key[0] != "num":
+        return pdf_path
+    try:
+        with os.scandir(pdf_path.parent) as entries:
+            ordered = sorted(entries, key=lambda e: e.name.casefold())
+    except OSError:
+        return pdf_path
+    for entry in ordered:
+        if entry.name.startswith("."):
+            continue
+        try:
+            st = entry.stat(follow_symlinks=False)
+            if stat.S_ISLNK(st.st_mode) or getattr(st, "st_file_attributes", 0) & 0x400:
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                continue
+            candidate = Path(entry.path).resolve()
+            if candidate.suffix.lower() != ".pdf" or _COMBINED_PDF_RE.search(candidate.stem):
+                continue
+            if not within(candidate, anchor_root) or any(within(candidate, item) for item in protected_items):
+                continue
+            if _lecture_match_key(candidate.name) == key:
+                return candidate
+        except OSError:
+            continue
+    return pdf_path
 
 
 def _lecture_match_key(name):
@@ -687,12 +722,14 @@ def _auto_match_lectures(directory, anchor_root, protected_items):
     fallback_pdf = buckets["pdf"][0] if len(buckets["pdf"]) == 1 else None
     if fallback_pdf is None and buckets["pdf"]:
         # Prefer a combined slides PDF (e.g., Topics01to09 / All / Complete) as fallback when a lecture has no dedicated PDF.
-        combined = [p for p in buckets["pdf"] if re.search(r"(to\d|all|full|complete|合集|汇总|\d+[-_]\d+)", p.stem, re.I)]
+        combined = [p for p in buckets["pdf"] if _COMBINED_PDF_RE.search(p.stem)]
         if combined:
             fallback_pdf = max(combined, key=lambda p: p.stat().st_size if p.exists() else 0)
 
     for kind in ("transcript", "video", "pdf"):
         for path in buckets[kind]:
+            if kind == "pdf" and _COMBINED_PDF_RE.search(path.stem):
+                continue
             key = _lecture_match_key(path.name)
             if not key:
                 continue
@@ -871,5 +908,96 @@ def browse_authorized(root, raw_path=None, kind="all"):
         "dirs": dirs,
         "files": files,
         "quick_lectures": _quick_lectures(current, anchor, protected_items),
+    }
+
+
+_SOURCE_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,80}\.(?:java|py|c|cpp|h|hpp|js|ts|cs|go|rs|sql|txt)$", re.IGNORECASE)
+
+
+def find_course_source(root, track_title, filename, rel_path=None):
+    """Read-only lookup of a course source file strictly inside authorized_course_roots."""
+    import llm
+    clean_name = str(filename or "").strip()
+    if not _SOURCE_NAME_RE.fullmatch(clean_name) or ".." in clean_name:
+        raise CourseError("源码文件名无效", 400, "invalid_source_name")
+    protected_items = protected(root)
+    valid_roots = []
+    for raw in llm.authorized_course_roots():
+        try:
+            r_path = local_path(raw)
+            info = check_components(r_path)
+            if not stat.S_ISDIR(info.st_mode):
+                continue
+            resolved = r_path.resolve()
+            if any(within(resolved, item) or within(item, resolved) for item in protected_items):
+                continue
+            valid_roots.append(resolved)
+        except (OSError, CourseError):
+            continue
+    if not valid_roots:
+        return {"found": False, "filename": clean_name, "matches": [], "content": "", "line_count": 0}
+
+    title_norm = re.sub(r"[^a-z0-9]+", "", str(track_title or "").lower())
+    matches = []
+    seen = set()
+    target_low = clean_name.casefold()
+    for anchor in valid_roots:
+        stack = [(anchor, 0)]
+        scanned = 0
+        while stack and scanned < 2500:
+            cur, depth = stack.pop()
+            try:
+                with os.scandir(cur) as entries:
+                    ordered = sorted(entries, key=lambda e: e.name.casefold())
+            except OSError:
+                continue
+            for entry in ordered:
+                if scanned >= 2500:
+                    break
+                scanned += 1
+                if entry.name.startswith("."):
+                    continue
+                try:
+                    st = entry.stat(follow_symlinks=False)
+                    if stat.S_ISLNK(st.st_mode) or getattr(st, "st_file_attributes", 0) & 0x400:
+                        continue
+                    resolved = Path(entry.path).resolve()
+                    if not within(resolved, anchor) or any(within(resolved, item) for item in protected_items):
+                        continue
+                    if stat.S_ISDIR(st.st_mode):
+                        if depth < 6 and entry.name not in (".git", ".venv", "__pycache__", "node_modules"):
+                            stack.append((resolved, depth + 1))
+                    elif stat.S_ISREG(st.st_mode) and entry.name.casefold() == target_low:
+                        rel = resolved.relative_to(anchor).as_posix()
+                        if rel in seen:
+                            continue
+                        seen.add(rel)
+                        in_track = bool(title_norm and title_norm in re.sub(r"[^a-z0-9]+", "", rel.lower()))
+                        matches.append((0 if in_track else 1, len(rel), rel, resolved))
+                except OSError:
+                    continue
+
+    if not matches:
+        return {"found": False, "filename": clean_name, "matches": [], "content": "", "line_count": 0}
+    matches.sort(key=lambda item: (item[0], item[1], item[2].casefold()))
+    chosen = matches[0]
+    if rel_path:
+        clean_rel = str(rel_path).replace("\\", "/").strip("/")
+        chosen = next((m for m in matches if m[2] == clean_rel), chosen)
+    target_file = chosen[3]
+    try:
+        raw_bytes = target_file.read_bytes()[:128 * 1024]
+        text = raw_bytes.decode("utf-8-sig", errors="replace")
+    except OSError:
+        raise CourseError("无法读取源码文件", 403, "source_unreadable") from None
+    lines = text.splitlines()
+    return {
+        "found": True,
+        "filename": target_file.name,
+        "relative_path": chosen[2],
+        "matches": [{"label": m[2], "rel": m[2]} for m in matches[:12]],
+        "content": text,
+        "line_count": len(lines),
+        "truncated": target_file.stat().st_size > 128 * 1024,
     }
 

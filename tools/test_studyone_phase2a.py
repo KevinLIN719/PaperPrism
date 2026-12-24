@@ -369,8 +369,13 @@ class Phase2A(unittest.TestCase):
         self.assertFalse(other["uses_stages"])
         self.assertEqual(other["href"], "/learn?track=track-b")
         node, = graph["nodes"]
-        self.assertEqual(roadmap["stages"], [{"id": "stage-1", "title": "Stage 1", "node_ids": [node["id"]]}])
-        self.assertEqual((node["stage_title"], node["domain"], node["domain_id"]), ("Stage 1", "CS2312", "course"))
+        self.assertEqual(len(roadmap["stages"]), 1)
+        self.assertEqual(roadmap["stages"][0]["id"], "stage-1")
+        self.assertEqual(roadmap["stages"][0]["title"], "阶段 1 · Stack")
+        self.assertEqual(roadmap["stages"][0]["node_ids"], [node["id"]])
+        self.assertTrue(roadmap["stages"][0]["goal"])
+        self.assertEqual((node["stage_title"], node["domain"], node["domain_id"]),
+                         ("阶段 1 · Stack", "CS2312", "course"))
         self.assertEqual(graph["domains"], [{"id": "course", "name": "CS2312"}])
 
     def test_isolated_queue_and_restart(self):
@@ -646,6 +651,31 @@ class Phase2A(unittest.TestCase):
         self.assertEqual(done["status"], "draft_ready", done)
         self.assertEqual(done["pipeline"]["stage"], "complete")
 
+    def test_regenerate_exercises_reuses_pass_a_and_outline_without_touching_release(self):
+        manager = ingest.CourseIngestManager(self.context)
+        first = self.import_course(manager)
+        published = ingest.confirm_framework(self.track, "lecture-a", {
+            "expected_draft_version": first["draft_version"],
+        })
+        old_release_id = published["release_id"]
+        regen_stages = []
+
+        def model(messages, **kwargs):
+            regen_stages.append(manager.status(self.track, "lecture-a")["pipeline"]["stage"])
+            return generate(messages, **kwargs)
+
+        with patch.object(ingest, "_prepare", side_effect=AssertionError("prepare must be reused")), \
+                patch.object(llm, "chat", side_effect=model):
+            manager.submit(self.track, {"lec_id": "lecture-a", "retry_token": "regen-ex", "scope": "exercises"},
+                           self.config, retry=True)
+            self.wait_for_ingest(manager)
+        after = manager.status(self.track, "lecture-a")
+        self.assertEqual(after["status"], "draft_ready", after)
+        self.assertEqual(regen_stages, ["pass_c_exercises"])
+        self.assertNotEqual(after["draft_version"], first["draft_version"])
+        with self.track.release() as (pointer, _, _):
+            self.assertEqual(pointer["release_id"], old_release_id)
+
     def test_pass_c_compact_payload_restores_evidence_ids(self):
         unit_count = 102
         evidence = {f"{index + 1:064x}": {"kind": "slide"} for index in range(unit_count)}
@@ -701,12 +731,18 @@ class Phase2A(unittest.TestCase):
         pdf_dir.mkdir(parents=True)
         ai_dir.mkdir(parents=True)
         (pdf_dir / "Topic01.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
+        (pdf_dir / "Topic03.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
+        (pdf_dir / "Topics01to09_2021Feb_(100_pages).pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
         (course_dir / "Lecture01.mp4").write_bytes(mp4())
         (ai_dir / "CS2312_Lecture01.md").write_text("# Lecture 01\n", encoding="utf-8")
+        (ai_dir / "CS2312_Lecture03.md").write_text("# Lecture 03\n", encoding="utf-8")
+        (ai_dir / "CS2312_Lecture10.md").write_text("# Lecture 10\n", encoding="utf-8")
         (ai_dir / "课件配对说明.md").write_text(
             "| 逐字稿 | 录像 | 课件 |\n"
             "| --- | --- | --- |\n"
-            "| [CS2312_Lecture01.md](CS2312_Lecture01.md) | Lecture01.mp4 | Lectures/pdf/Topic01.pdf |\n",
+            "| [CS2312_Lecture01.md](CS2312_Lecture01.md) | Lecture01.mp4 | Lectures/pdf/Topic01.pdf |\n"
+            "| [CS2312_Lecture03.md](CS2312_Lecture03.md) | Lecture01.mp4 | Lectures/pdf/Topics01to09_2021Feb_(100_pages).pdf |\n"
+            "| [CS2312_Lecture10.md](CS2312_Lecture10.md) | Lecture01.mp4 | Lectures/pdf/Topics01to09_2021Feb_(100_pages).pdf |\n",
             encoding="utf-8",
         )
         outside = self.base / "outside"
@@ -716,19 +752,22 @@ class Phase2A(unittest.TestCase):
         self.assertIsNone(root_res["current"])
         self.assertEqual([r["path"] for r in root_res["roots"]], [str(self.source)])
         self.assertEqual([(row["course"], row["title"]) for row in root_res["quick_lectures"]],
-                         [("CS2312", "CS2312_Lecture01")])
+                         [("CS2312", "CS2312_Lecture01"), ("CS2312", "CS2312_Lecture03"), ("CS2312", "CS2312_Lecture10")])
 
         dir_res = media.browse_authorized(self.context.root, str(course_dir), "all")
         self.assertEqual(dir_res["parent"], str(self.source))
         self.assertEqual(len(dir_res["breadcrumbs"]), 2)
         self.assertEqual([d["name"] for d in dir_res["dirs"]], ["AI_Ready", "Lectures"])
         self.assertEqual([f["name"] for f in dir_res["files"]], ["Lecture01.mp4"])
-        self.assertEqual(len(dir_res["quick_lectures"]), 1)
-        self.assertEqual(dir_res["quick_lectures"][0]["title"], "CS2312_Lecture01")
-        self.assertTrue(dir_res["quick_lectures"][0]["pdf_path"].endswith("Topic01.pdf"))
+        self.assertEqual(len(dir_res["quick_lectures"]), 3)
+        by_title = {row["title"]: row["pdf_path"] for row in dir_res["quick_lectures"]}
+        self.assertTrue(by_title["CS2312_Lecture01"].endswith("Topic01.pdf"))
+        self.assertTrue(by_title["CS2312_Lecture03"].endswith("Topic03.pdf"))
+        self.assertTrue(by_title["CS2312_Lecture10"].endswith("Topics01to09_2021Feb_(100_pages).pdf"))
 
         pdf_res = media.browse_authorized(self.context.root, str(pdf_dir), "pdf")
-        self.assertEqual([(f["name"], f["kind"]) for f in pdf_res["files"]], [("Topic01.pdf", "pdf")])
+        self.assertEqual([(f["name"], f["kind"]) for f in pdf_res["files"]],
+                         [("Topic01.pdf", "pdf"), ("Topic03.pdf", "pdf"), ("Topics01to09_2021Feb_(100_pages).pdf", "pdf")])
 
         with self.assertRaises(media.CourseError) as raised:
             media.browse_authorized(self.context.root, str(outside), "all")

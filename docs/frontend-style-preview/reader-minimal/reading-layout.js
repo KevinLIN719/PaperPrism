@@ -8,8 +8,9 @@ globalThis.readerLayout=(()=>{
   secondary.id='layout-secondary';
   secondary.innerHTML='<div id="layout-secondary-tabs"></div>';
   panel.append(secondary);
+  const storageKey=globalThis.StudyOneWorkspace ? globalThis.StudyOneWorkspace.storageKey('layout','v1') : core.key;
   let data,readFailed=false;
-  try{data=core.decode(localStorage.getItem(core.key));}
+  try{data=core.decode(localStorage.getItem(storageKey) ?? (storageKey!==core.key ? localStorage.getItem(core.key) : null));}
   catch{data=core.decode(null);readFailed=true;}
   let temporary=null,active={},groups,wide;
   ReadingTheme.apply(data.current.appearance);
@@ -48,9 +49,14 @@ globalThis.readerLayout=(()=>{
         (useSecondary?secondary.firstChild:tabs).append(button);
         const pane=document.getElementById(PANE_OF[id]);
         const target=useSecondary?secondary:panel;
-        if(pane.parentNode!==target)target.insertBefore(pane,useSecondary?null:secondary);
+        const anchor=useSecondary?null:(panel.querySelector('#s1-translate-dock, #kanshan-dock, #layout-secondary')||secondary);
+        if(pane.parentNode!==target)target.insertBefore(pane,anchor);
       }
     }
+    const trDock=panel.querySelector('#s1-translate-dock');
+    const kDock=panel.querySelector('#kanshan-dock');
+    if(trDock&&trDock.parentNode===panel)panel.insertBefore(trDock,secondary);
+    if(kDock&&kDock.parentNode===panel)panel.insertBefore(kDock,secondary);
     for(const [id,button] of buttons)button.hidden=!visible(id);
     const hidden=core.hidden(layout);
     more.hidden=!hidden.length;
@@ -99,7 +105,7 @@ globalThis.readerLayout=(()=>{
   function apply(next){
     const normalized=core.decode(JSON.stringify(next));
     const restoreCenter=preserveReaderCenter();
-    localStorage.setItem(core.key,JSON.stringify(normalized));
+    localStorage.setItem(storageKey,JSON.stringify(normalized));
     data=normalized;
     ReadingTheme.apply(data.current.appearance);
     readFailed=false;

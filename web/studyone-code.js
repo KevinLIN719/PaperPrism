@@ -203,6 +203,7 @@
       trackAssets: new Map(),
       frameworkCache: new Map(),
       layoutMode: 'code',
+      rightPane: storageGet('studyone:code:rightPane') === 'tutor' ? 'tutor' : 'slides',
       activeExerciseId: null,
       courses: {},
       learning: {},
@@ -216,6 +217,7 @@
       sourceCache: new Map(),
       activeTaskId: null,
       inFlight: false,
+      lastTutorError: null,
       draftTimer: null,
     };
 
@@ -231,11 +233,25 @@
       onRevealAnswer: exId => {
         void revealAnswer(exId);
       },
+      onOpenCourseSource: filename => {
+        void openCourseSource(filename);
+      },
+      onJumpSlidePage: () => {
+        setRightPane('slides', false);
+      },
+      onCheckpointQuiz: () => {
+        openCurrentStepQuiz();
+      },
       onToggleLayout: () => {
         setLayoutMode(state.layoutMode === 'video' ? 'code' : 'video');
       },
+      onViewModeChange: mode => {
+        if (mode === 'video') setRightPane('tutor', false);
+        else if (mode === 'slides' || mode === 'split') setRightPane('slides', false);
+      },
       onScrollToTutor: () => {
-        $('s1-panel-tutor')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+        setRightPane('tutor', false);
+        $('s1-answer')?.focus?.();
       },
     }) || null;
     const ingestModal = global.StudyOneCourseIngest?.createModalController?.(doc, {
@@ -246,6 +262,14 @@
       onPublished: async (tid) => {
         await loadTracks();
         await switchTrack(tid);
+      },
+      onStartLearning: async (tid, lid) => {
+        if (state.currentTrack !== tid) {
+          await loadTracks();
+          await switchTrack(tid);
+        }
+        const node = (state.skillGraph?.nodes || []).find(n => n.lec_id === lid);
+        if (node?.id) await openNodeById(node.id);
       },
     }) || null;
 
@@ -290,6 +314,14 @@
         onOpenNode: nodeId => void openNodeById(nodeId),
         onOpenModal: tab => openSkillModal(tab),
       });
+      host.querySelectorAll?.('[data-open-modal]')?.forEach(btn => {
+        btn.classList?.remove?.('s1-btn-primary');
+        if (btn.dataset?.openModal === 'tree') btn.textContent = '技能树';
+      });
+      if (isCourseTrack()) {
+        const focusSec = host.querySelector?.('.s1-focus-section');
+        if (focusSec) focusSec.hidden = true;
+      }
     }
 
     function currentTrackTitle() {
@@ -359,38 +391,57 @@
       const nodes = Array.isArray(state.skillGraph?.nodes) ? state.skillGraph.nodes : [];
       if (!nodes.length) {
         host.hidden = false;
-        host.innerHTML = '<div class="s1-roadmap-empty"><p class="s1-muted" style="margin:0 0 8px">本课程空间尚未发布讲次。</p><button type="button" class="s1-btn s1-btn-sm s1-btn-primary" id="s1-empty-ingest-btn">导入第一讲</button></div>';
-        host.querySelector?.('#s1-empty-ingest-btn')?.addEventListener?.('click', () => void openIngestModal());
+        host.innerHTML = '<div class="s1-roadmap-empty"><p class="s1-muted" style="margin:0">尚未发布讲次</p></div>';
         return;
       }
       host.hidden = false;
-      const fmtClock = sec => global.StudyOnePlayer?.formatClock
-        ? global.StudyOnePlayer.formatClock(sec)
-        : `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+      const curCourse = state.courses[state.currentCourse];
+      const curSteps = Array.isArray(state.activeSession?.steps)
+        ? state.activeSession.steps
+        : (Array.isArray(curCourse?.steps) ? curCourse.steps : []);
+      const curStepIdx = Number(state.activeSession?.current_step_index ?? 0);
+      const doneSet = new Set(state.activeSession?.completed_steps || []);
+
       host.innerHTML = `
-        <div class="s1-roadmap-head">
-          <strong>课程总路线 (${nodes.length} 节点)</strong>
-        </div>
         <div class="s1-roadmap-list">
           ${nodes.map((n, idx) => {
             const cur = n.course_id === state.currentCourse;
-            const icon = n.status === 'mastered' ? '✅' : (n.status === 'active' ? '●' : '○');
-            const span = Array.isArray(n.video_span) && n.video_span.length === 2
-              ? `${fmtClock(n.video_span[0])}–${fmtClock(n.video_span[1])}`
+            const stepsSublist = (cur && curSteps.length)
+              ? `<div class="s1-roadmap-steps" role="list">
+                  ${curSteps.map((st, sIdx) => {
+                    const isCurStep = sIdx === curStepIdx;
+                    const isDoneStep = doneSet.has(st.id);
+                    return `<button type="button" class="s1-roadmap-step${isCurStep ? ' is-current' : ''}${isDoneStep ? ' is-done' : ''}" data-rm-step="${sIdx}">
+                      <span>${sIdx + 1}. ${escapeHtml(st.title)}</span>
+                      ${isDoneStep ? '<span class="s1-rm-step-done" aria-label="已完成">✓</span>' : ''}
+                    </button>`;
+                  }).join('')}
+                </div>`
               : '';
-            return `<button type="button" class="s1-roadmap-item${cur ? ' is-current' : ''}${n.status === 'mastered' ? ' is-mastered' : ''}" data-rm-node="${escapeHtml(n.id)}">
-              <span class="s1-rm-icon">${icon}</span>
-              <span class="s1-rm-main">
-                <span class="s1-rm-title">${idx + 1}. ${escapeHtml(n.title)}</span>
-                ${span ? `<small class="s1-rm-span">${escapeHtml(span)}</small>` : ''}
-              </span>
-              <small class="s1-rm-prog">${n.completed_count || 0}/${n.steps_total || 0}</small>
-            </button>`;
+            return `<div class="s1-roadmap-group">
+              <button type="button" class="s1-roadmap-item${cur ? ' is-current' : ''}${n.status === 'mastered' ? ' is-mastered' : ''}" data-rm-node="${escapeHtml(n.id)}" aria-expanded="${cur ? 'true' : 'false'}">
+                <span class="s1-rm-main">
+                  <span class="s1-rm-title">${idx + 1}. ${escapeHtml(n.title)}</span>
+                </span>
+                <small class="s1-rm-prog">${n.completed_count || 0}/${n.steps_total || 0}</small>
+              </button>
+              ${stepsSublist}
+            </div>`;
           }).join('')}
         </div>
       `;
       host.querySelectorAll?.('[data-rm-node]').forEach(btn => {
         btn.addEventListener('click', () => void openNodeById(btn.dataset.rmNode));
+      });
+      host.querySelectorAll?.('[data-rm-step]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const sIdx = Number(btn.dataset.rmStep);
+          const targetStep = curSteps[sIdx];
+          if (targetStep && Array.isArray(targetStep.video_span)) {
+            mediaStage?.seekTo?.(targetStep.video_span[0]);
+          }
+          void jumpToStepIndex(sIdx);
+        });
       });
     }
 
@@ -406,6 +457,47 @@
       }
     }
 
+    function syncEmptyCourseState() {
+      const hasCourses = Object.keys(state.courses || {}).length > 0;
+      const emptyBox = $('s1-main-empty');
+      const cardEl = $('s1-course-card');
+      if (emptyBox) emptyBox.hidden = hasCourses;
+      if (cardEl) cardEl.hidden = !hasCourses;
+      if (!hasCourses) {
+        const mediaEl = $('s1-media-stage');
+        const srcEl = $('s1-source-stage');
+        const drawersEl = $('s1-mid-drawers');
+        if (mediaEl) mediaEl.hidden = true;
+        if (srcEl) srcEl.hidden = true;
+        if (drawersEl) drawersEl.hidden = true;
+      }
+      return hasCourses;
+    }
+
+    function setGeneratingUi(generating) {
+      const sendBtn = $('s1-send-btn');
+      const cancelBtn = $('s1-cancel-btn');
+      const ckBtn = $('s1-start-checkpoint-btn');
+      const llmBtn = $('s1-start-llm-btn');
+      if (cancelBtn) cancelBtn.hidden = true;
+      if (ckBtn) ckBtn.disabled = generating;
+      if (llmBtn) llmBtn.disabled = generating;
+      if (sendBtn) {
+        sendBtn.disabled = false;
+        if (generating) {
+          sendBtn.textContent = '停止生成';
+          sendBtn.dataset.generating = '1';
+          sendBtn.classList?.remove?.('s1-btn-primary');
+          sendBtn.classList?.add?.('s1-btn-outline');
+        } else {
+          sendBtn.textContent = '提交';
+          delete sendBtn.dataset.generating;
+          sendBtn.classList?.remove?.('s1-btn-outline');
+          sendBtn.classList?.add?.('s1-btn-primary');
+        }
+      }
+    }
+
     function clearSourceStageDom() {
       const tabsEl = $('s1-source-tabs');
       const listEl = $('s1-source-list');
@@ -417,6 +509,95 @@
       if (extraDetails) extraDetails.hidden = true;
     }
 
+    function syncRightPane() {
+      const isVideo = isCourseTrack() && state.layoutMode === 'video';
+      const tabsEl = $('s1-right-tabs');
+      const slidesPanel = $('s1-slides-panel');
+      const tutorPanel = $('s1-panel-tutor');
+      const sourcePanel = $('s1-source-viewer-panel');
+      const tabSlides = $('s1-right-tab-slides');
+      const tabTutor = $('s1-right-tab-tutor');
+      const tabSource = $('s1-right-tab-source');
+      if (tabsEl) tabsEl.hidden = !isVideo;
+      if (!isVideo) {
+        if (slidesPanel) slidesPanel.hidden = true;
+        if (sourcePanel) sourcePanel.hidden = true;
+        if (tutorPanel) tutorPanel.hidden = false;
+        return;
+      }
+      const pane = (state.rightPane === 'source' && tabSource && !tabSource.hidden)
+        ? 'source'
+        : (state.rightPane === 'tutor' ? 'tutor' : 'slides');
+      if (slidesPanel) slidesPanel.hidden = pane !== 'slides';
+      if (tutorPanel) tutorPanel.hidden = pane !== 'tutor';
+      if (sourcePanel) sourcePanel.hidden = pane !== 'source';
+      if (tabSlides) {
+        tabSlides.setAttribute?.('aria-selected', pane === 'slides' ? 'true' : 'false');
+        tabSlides.classList?.toggle?.('is-active', pane === 'slides');
+      }
+      if (tabTutor) {
+        tabTutor.setAttribute?.('aria-selected', pane === 'tutor' ? 'true' : 'false');
+        tabTutor.classList?.toggle?.('is-active', pane === 'tutor');
+      }
+      if (tabSource) {
+        tabSource.setAttribute?.('aria-selected', pane === 'source' ? 'true' : 'false');
+        tabSource.classList?.toggle?.('is-active', pane === 'source');
+      }
+    }
+
+    function setRightPane(pane, persist = false) {
+      state.rightPane = (pane === 'tutor' || pane === 'source') ? pane : 'slides';
+      if (persist && state.rightPane !== 'source') storageSet('studyone:code:rightPane', state.rightPane);
+      syncRightPane();
+    }
+
+    async function openCourseSource(filename, rel = '') {
+      if (!isCourseTrack() || !filename) return;
+      const tabSource = $('s1-right-tab-source');
+      const panel = $('s1-source-viewer-panel');
+      if (!panel) return;
+      if (tabSource) {
+        tabSource.hidden = false;
+        tabSource.textContent = `源码 · ${filename}`;
+      }
+      setRightPane('source', false);
+      panel.innerHTML = `<div class="s1-course-src-head"><strong>${escapeHtml(filename)}</strong></div><p class="s1-muted" style="margin:8px 0">正在本地授权目录查找…</p>`;
+      try {
+        const qs = new URLSearchParams({ name: filename });
+        if (rel) qs.set('rel', rel);
+        const data = await apiJson(`/api/workspaces/code/tracks/${encodeURIComponent(state.currentTrack)}/course-source?${qs.toString()}`);
+        if (!data?.found) {
+          panel.innerHTML = `
+            <div class="s1-course-src-head">
+              <strong>${escapeHtml(filename)}</strong>
+            </div>
+            <p class="s1-muted" style="margin:8px 0">本地授权目录中未找到 <code>${escapeHtml(filename)}</code>（该文件可能仅为课件中的示例代码，未作为独立源码文件提供）。</p>
+          `;
+          return;
+        }
+        const matches = Array.isArray(data.matches) ? data.matches : [];
+        const pickerHtml = matches.length > 1
+          ? `<select id="s1-course-src-rel" aria-label="选择源码文件版本">${matches.map(m =>
+            `<option value="${escapeHtml(m.rel)}"${m.rel === data.relative_path ? ' selected' : ''}>${escapeHtml(m.label)}</option>`
+          ).join('')}</select>`
+          : `<span class="s1-muted s1-course-src-rel">${escapeHtml(data.relative_path || filename)}</span>`;
+        const numbered = String(data.content || '').replace(/\r\n?/g, '\n').split('\n')
+          .map((line, i) => `${String(i + 1).padStart(4, ' ')}  ${line}`).join('\n');
+        panel.innerHTML = `
+          <div class="s1-course-src-head">
+            <strong>${escapeHtml(data.filename || filename)}</strong>
+            ${pickerHtml}
+          </div>
+          <pre class="s1-source-code s1-course-src-pre">${escapeHtml(numbered)}</pre>
+        `;
+        panel.querySelector?.('#s1-course-src-rel')?.addEventListener('change', e => {
+          void openCourseSource(filename, e.target.value);
+        });
+      } catch (err) {
+        panel.innerHTML = `<div class="s1-course-src-head"><strong>${escapeHtml(filename)}</strong></div><p class="s1-status-bad" style="margin:8px 0">读取失败：${escapeHtml(err.message || err)}</p>`;
+      }
+    }
+
     function setLayoutMode(mode) {
       const next = mode === 'video' && isCourseTrack() ? 'video' : 'code';
       state.layoutMode = next;
@@ -425,8 +606,8 @@
       if (doc.body?.classList?.toggle) doc.body.classList.toggle('s1-layout-video', next === 'video');
       const srcStage = $('s1-source-stage');
       const mediaEl = $('s1-media-stage');
-      const slidesPanel = $('s1-slides-panel');
       const midDrawers = $('s1-mid-drawers');
+      const treeZone = $('s1-sidebar-tree-zone');
       const courseSelectWrap = $('s1-course-select-wrap');
       const toggleBtn = $('s1-layout-toggle-btn');
       const scrollTopBtn = $('s1-scroll-top-btn');
@@ -435,18 +616,20 @@
       if (srcStage) srcStage.hidden = courseMode;
       if (courseMode) clearSourceStageDom();
       if (mediaEl) mediaEl.hidden = !isVideo;
-      if (slidesPanel) slidesPanel.hidden = !isVideo;
       if (midDrawers) midDrawers.hidden = courseMode;
-      if (courseSelectWrap) courseSelectWrap.hidden = courseMode;
+      if (treeZone) treeZone.hidden = !courseMode;
+      if (courseSelectWrap) courseSelectWrap.hidden = true;
       if (scrollTopBtn) scrollTopBtn.hidden = !isVideo;
+      syncRightPane();
       if (toggleBtn) {
         toggleBtn.hidden = !courseMode;
-        toggleBtn.textContent = next === 'video' ? '精简讲练' : '视频课件布局';
+        toggleBtn.textContent = next === 'video' ? '切换到讲练布局' : '切换到视频布局';
       }
       if (isVideo) {
         void syncMediaStage();
       } else {
         mediaStage?.destroy?.();
+        syncRightPane();
       }
     }
 
@@ -513,8 +696,10 @@
         framework: fw,
         videoAsset,
         slidesHost: $('s1-slides-panel'),
+        externalRightTabs: true,
         activeExerciseId: state.activeExerciseId,
       });
+      syncRightPane();
     }
 
     function renderActiveExerciseBar() {
@@ -532,21 +717,77 @@
         return;
       }
       bar.hidden = false;
-      bar.innerHTML = `<span>正在提交练习：<strong>${escapeHtml(ex.prompt.slice(0, 48))}${ex.prompt.length > 48 ? '…' : ''}</strong></span>
-        <button type="button" class="s1-btn s1-btn-sm" id="s1-clear-exercise-btn">取消绑定</button>`;
+      const optsHtml = Array.isArray(ex.options) && ex.options.length
+        ? `<div class="s1-opt-pills">${ex.options.map(opt =>
+          `<button type="button" class="s1-btn s1-btn-sm" data-active-ex-opt="${escapeHtml(opt)}">${escapeHtml(opt)}</button>`
+        ).join('')}</div>`
+        : '';
+      const srcFiles = [];
+      const srcSeen = new Set();
+      const srcRe = /\b([A-Za-z_][A-Za-z0-9_.-]{0,60}\.(?:java|py|c|cpp|h|hpp|js|ts|cs|go|rs|sql))\b/g;
+      let sm;
+      while ((sm = srcRe.exec(String(ex.prompt || ''))) !== null) {
+        const k = sm[1].toLowerCase();
+        if (!srcSeen.has(k)) { srcSeen.add(k); srcFiles.push(sm[1]); }
+      }
+      const srcRow = srcFiles.length
+        ? `<div class="s1-ex-source-row">${srcFiles.map(fn =>
+          `<button type="button" class="s1-btn s1-btn-sm s1-btn-outline" data-active-ex-src="${escapeHtml(fn)}">查看源码：${escapeHtml(fn)}</button>`
+        ).join('')}</div>`
+        : '';
+      bar.innerHTML = `
+        <div class="s1-active-ex-main">
+          <div class="s1-active-ex-head">
+            <strong>随堂练习</strong>
+            <button type="button" class="s1-btn s1-btn-sm" id="s1-clear-exercise-btn">收起题目</button>
+          </div>
+          <div class="s1-active-ex-prompt s1-md-body">${renderTutorMarkdown(ex.prompt)}</div>
+          ${srcRow}
+          ${optsHtml}
+        </div>`;
+      bar.querySelectorAll?.('[data-active-ex-src]')?.forEach(btn => {
+        btn.addEventListener('click', () => void openCourseSource(btn.dataset.activeExSrc));
+      });
       bar.querySelector?.('#s1-clear-exercise-btn')?.addEventListener?.('click', () => {
         state.activeExerciseId = null;
+        setStatus('s1-chat-stat', '');
         renderActiveExerciseBar();
         void syncMediaStage();
       });
+      bar.querySelectorAll?.('[data-active-ex-opt]')?.forEach(btn => {
+        btn.addEventListener('click', () => {
+          const input = $('s1-answer');
+          if (!input) return;
+          const chosen = btn.dataset.activeExOpt || '';
+          input.value = `${chosen}\n理由：`;
+          input.focus?.();
+        });
+      });
+    }
+
+    function openCurrentStepQuiz() {
+      setRightPane('tutor', false);
+      setStatus('s1-chat-stat', '');
+      const session = state.activeSession;
+      const steps = Array.isArray(session?.steps) ? session.steps : [];
+      const curStep = steps[Number(session?.current_step_index || 0)] || null;
+      const exercises = Array.isArray(session?.exercises) ? session.exercises : [];
+      const stepEx = (curStep && exercises.find(e => e.step_id === curStep.id)) || exercises[0] || null;
+      if (stepEx?.exercise_id) {
+        state.activeExerciseId = stepEx.exercise_id;
+        renderActiveExerciseBar();
+        void syncMediaStage();
+      }
+      $('s1-answer')?.focus?.();
     }
 
     function selectExercise(ex, optionText) {
       if (!ex?.exercise_id) return;
       state.activeExerciseId = ex.exercise_id;
+      setStatus('s1-chat-stat', '');
       const input = $('s1-answer');
       if (state.layoutMode === 'video') {
-        $('s1-panel-tutor')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+        setRightPane('tutor', false);
       }
       if (input && optionText) {
         input.value = `${optionText}\n理由：`;
@@ -581,7 +822,7 @@
       if (!session || !Array.isArray(session.steps) || nextIdx < 0 || nextIdx >= session.steps.length) return null;
       if (nextIdx === Number(session.current_step_index || 0)) {
         if (autoPlay && Array.isArray(session.steps[nextIdx]?.video_span)) {
-          mediaStage?.seekTo?.(session.steps[nextIdx].video_span[0]);
+          mediaStage?.playAt?.(session.steps[nextIdx].video_span[0]);
         }
         return session;
       }
@@ -597,9 +838,10 @@
           }),
         });
         state.activeExerciseId = null;
+        setStatus('s1-chat-stat', '');
         replaceSession(updated);
         if (autoPlay && Array.isArray(updated.steps?.[nextIdx]?.video_span)) {
-          mediaStage?.seekTo?.(updated.steps[nextIdx].video_span[0]);
+          mediaStage?.playAt?.(updated.steps[nextIdx].video_span[0]);
         }
         return updated;
       } catch (err) {
@@ -615,6 +857,7 @@
       state.highlightedRef = '';
       state.activeSession = null;
       state.sessions = [];
+      setStatus('s1-chat-stat', '');
       renderTrackSelect();
       await refreshCoursesMeta();
       populateCourseSelect();
@@ -622,6 +865,7 @@
       renderSkillSidebar();
       setLayoutMode(isCourseTrack() ? 'video' : 'code');
       const ids = Object.keys(state.courses);
+      syncEmptyCourseState();
       const targetCourse = (preferredCourseId && state.courses[preferredCourseId])
         ? preferredCourseId
         : (next === 'studyone-code' && state.courses['D1/main'] ? 'D1/main' : ids[0]);
@@ -633,7 +877,7 @@
         state.currentCourse = '';
         renderCourseHeader();
         mediaStage?.destroy?.();
-        setStatus('s1-code-status', isCourseTrack() ? '该课程空间尚未发布讲次，请点击「+ 导入课程」。' : '未在 docs/tutor/modules/ 发现课程模块。');
+        setStatus('s1-code-status', isCourseTrack() ? '' : '未在 docs/tutor/modules/ 发现课程模块。');
       }
     }
 
@@ -730,14 +974,18 @@
       const curStep = steps[curIdx] || null;
       const pending = session?.outline_status === 'pending';
 
-      if ($('s1-code-title')) $('s1-code-title').textContent = course?.title || '请选择学习模块';
+      if ($('s1-code-title')) $('s1-code-title').textContent = course?.title || (isCourseTrack() ? currentTrackTitle() || '课程与知识学习' : '请选择学习模块');
       if ($('s1-code-state')) {
-        $('s1-code-state').textContent = pending
-          ? '待确认提纲 · '
-          : (curStep ? `第 ${curIdx + 1} 步 · ${curStep.title}：` : (fields['课程状态'] ? `${fields['课程状态']} · ` : ''));
+        if (pending) {
+          $('s1-code-state').textContent = '待确认提纲 · ';
+        } else if (curStep && steps.length) {
+          $('s1-code-state').textContent = `第 ${curIdx + 1} / ${steps.length} 个知识点：${curStep.title}`;
+        } else {
+          $('s1-code-state').textContent = fields['课程状态'] ? `${fields['课程状态']} · ` : '';
+        }
       }
       if ($('s1-code-goal')) {
-        $('s1-code-goal').textContent = curStep?.goal || fields['本课目标'] || '';
+        $('s1-code-goal').textContent = (!pending && curStep && steps.length) ? '' : (curStep?.goal || fields['本课目标'] || '');
       }
 
       const nextQ = session?.next_question || fields['待回答的问题或待交任务'] || fields['下一步'] || '';
@@ -745,7 +993,7 @@
       const qRow = $('s1-code-question-row');
       if (qRow) {
         const hasTurns = Array.isArray(session?.turns) && session.turns.length > 0;
-        qRow.hidden = hasTurns || !nextQ;
+        qRow.hidden = isCourseTrack() || hasTurns || !nextQ;
       }
 
       const exportLink = $('s1-export-md');
@@ -934,23 +1182,35 @@
 
     function renderSessionsList() {
       const listEl = $('s1-session-list');
+      const topicForm = $('s1-topic-form');
       if (!listEl) return;
       if (!state.sessions.length) {
-        listEl.innerHTML = '<p class="s1-muted">尚无会话，正在初始化…</p>';
+        listEl.innerHTML = '';
         return;
       }
-      listEl.innerHTML = state.sessions.map(row => {
+      const options = state.sessions.map(row => {
         const active = state.activeSession?.session_id === row.session_id;
-        return `<button type="button" class="s1-session-btn" data-session-id="${escapeHtml(row.session_id)}" aria-current="${active ? 'true' : 'false'}">
-          <span>${escapeHtml(row.topic_id)} <small class="s1-muted">(${escapeHtml((row.turns || []).length)} 轮)</small></span>
-          <small class="s1-muted">r${escapeHtml(row.revision)}</small>
-        </button>`;
+        return `<option value="${escapeHtml(row.session_id)}"${active ? ' selected' : ''}>${escapeHtml(row.topic_id)}</option>`;
       }).join('');
-      listEl.querySelectorAll?.('[data-session-id]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const found = state.sessions.find(s => s.session_id === btn.dataset.sessionId);
-          if (found) selectSession(found);
-        });
+      listEl.innerHTML = `
+        <label class="s1-session-picker">
+          <span class="s1-muted">会话</span>
+          <select id="s1-session-select" aria-label="切换专题会话">
+            ${options}
+            <option value="__new__">新建专题…</option>
+          </select>
+        </label>
+      `;
+      const sel = listEl.querySelector?.('#s1-session-select');
+      sel?.addEventListener('change', () => {
+        if (sel.value === '__new__') {
+          if (topicForm) topicForm.hidden = false;
+          $('s1-topic-input')?.focus?.();
+          return;
+        }
+        if (topicForm) topicForm.hidden = true;
+        const found = state.sessions.find(s => s.session_id === sel.value);
+        if (found) selectSession(found);
       });
     }
 
@@ -964,18 +1224,38 @@
       if (!session || !turnsEl) return;
 
       const turns = Array.isArray(session.turns) ? session.turns : [];
+      const startBar = $('s1-start-bar');
+      const pending = session.outline_status === 'pending';
+      if (startBar) startBar.hidden = (!turns.length && !pending);
+
       if (!turns.length) {
-        const hint = session.outline_status === 'pending'
-          ? '请先在左侧确认教学提纲。'
-          : '点击「恢复断点」或「导师讲授」开始本步。';
-        turnsEl.innerHTML = `<div class="s1-turn s1-turn-assistant"><p class="s1-muted" style="margin:0">${escapeHtml(hint)}</p></div>`;
+        if (pending) {
+          turnsEl.innerHTML = `<div class="s1-turn s1-turn-assistant"><p class="s1-muted" style="margin:0">请先在左侧确认教学提纲。</p></div>`;
+        } else {
+          const hasProgress = Number(session.current_step_index || 0) > 0
+            || (Array.isArray(session.completed_steps) && session.completed_steps.length > 0)
+            || Boolean(session.draft && String(session.draft).trim());
+          const primaryMode = hasProgress ? 'checkpoint' : 'llm';
+          const primaryLabel = hasProgress ? '从上次进度继续' : '开始讲解这一步';
+          const secondaryMode = hasProgress ? 'llm' : 'checkpoint';
+          const secondaryLabel = hasProgress ? '从头讲解' : '从上次进度继续';
+          turnsEl.innerHTML = `
+            <div class="s1-tutor-empty">
+              <button type="button" class="s1-btn s1-btn-primary" data-empty-start="${primaryMode}" ${state.inFlight ? 'disabled' : ''}>${primaryLabel}</button>
+              <button type="button" class="s1-text-link" data-empty-start="${secondaryMode}" ${state.inFlight ? 'disabled' : ''}>${secondaryLabel}</button>
+            </div>
+          `;
+          turnsEl.querySelectorAll?.('[data-empty-start]')?.forEach(btn => {
+            btn.addEventListener('click', () => void startLesson(btn.dataset.emptyStart));
+          });
+        }
       } else {
         const citedLookup = [];
         turnsEl.innerHTML = turns.map(turn => {
           const isUser = turn.role === 'user';
           const badge = isUser
             ? (turn.help_choice ? `使用帮助 #${escapeHtml(turn.help_choice)}` : '独立作答')
-            : (turn.step_advanced ? '导师反馈 · 已推进下一步 ✅' : (turn.kind === 'lesson_intro' ? '断点开讲' : '导师反馈'));
+            : (turn.step_advanced ? '导师反馈 · 已完成 <span class="s1-turn-check-ok">✓</span>' : (turn.kind === 'lesson_intro' ? '本步导学' : '导师反馈'));
           const bodyHtml = isUser
             ? `<div style="white-space:pre-wrap">${escapeHtml(turn.text)}</div>`
             : `<div class="s1-md-body">${renderTutorMarkdown(turn.text)}</div>`;
@@ -984,7 +1264,7 @@
             ? `<div class="s1-cite-row">${citeList.map(ev => {
               const ci = citedLookup.length;
               citedLookup.push(ev);
-              return `<button type="button" class="s1-cite-pill" data-cite-idx="${ci}">${ev.kind === 'slide' ? '📄' : '🎬'} ${escapeHtml(ev.label || ev.evidence_id)}</button>`;
+              return `<button type="button" class="s1-cite-pill" data-cite-idx="${ci}">${escapeHtml(ev.label || ev.evidence_id)}</button>`;
             }).join('')}</div>`
             : '';
           return `<div class="s1-turn ${isUser ? 's1-turn-user' : 's1-turn-assistant'}">
@@ -1001,11 +1281,30 @@
             const ev = citedLookup[Number(btn.dataset.citeIdx)];
             if (ev) {
               if (state.layoutMode !== 'video' && isCourseTrack()) setLayoutMode('video');
+              if (ev.kind === 'slide') setRightPane('slides', false);
               mediaStage?.jumpToEvidence?.(ev);
             }
           });
         });
         turnsEl.scrollTop = turnsEl.scrollHeight;
+      }
+
+      if (state.lastTutorError) {
+        const errInfo = state.lastTutorError;
+        const errRow = doc.createElement?.('div');
+        if (errRow) {
+          errRow.className = 's1-tutor-inline-error';
+          errRow.setAttribute?.('role', 'alert');
+          errRow.innerHTML = `<span class="s1-status-bad">${escapeHtml(errInfo.errorText)}</span>
+            <button type="button" class="s1-btn s1-btn-sm s1-btn-outline" id="s1-tutor-retry-btn">重试</button>`;
+          errRow.querySelector?.('#s1-tutor-retry-btn')?.addEventListener('click', () => {
+            state.lastTutorError = null;
+            if (errInfo.kind === 'start') void startLesson(errInfo.mode);
+            else void submitAnswer(errInfo.messageOverride);
+          });
+          turnsEl.appendChild?.(errRow);
+          turnsEl.scrollTop = turnsEl.scrollHeight;
+        }
       }
 
       // Exercise multiple-choice quick options
@@ -1064,6 +1363,8 @@
       state.selectedHelp = null;
       state.highlightedRef = '';
       state.activeExerciseId = null;
+      state.lastTutorError = null;
+      setStatus('s1-chat-stat', '');
       const input = $('s1-answer');
       if (input) {
         const localDraft = storageGet(draftStorageKey(session.session_id));
@@ -1149,15 +1450,10 @@
       const session = state.activeSession;
       if (!session || state.inFlight) return null;
       state.inFlight = true;
-      const sendBtn = $('s1-send-btn');
-      const cancelBtn = $('s1-cancel-btn');
-      const ckBtn = $('s1-start-checkpoint-btn');
-      const llmBtn = $('s1-start-llm-btn');
-      if (sendBtn) sendBtn.disabled = true;
-      if (ckBtn) ckBtn.disabled = true;
-      if (llmBtn) llmBtn.disabled = true;
-      if (cancelBtn) cancelBtn.hidden = false;
-      setStatus('s1-chat-stat', mode === 'checkpoint' ? '正在从断点生成本步讲练卡…' : '正在由 AI 导师结合真实源码开讲本步…');
+      state.lastTutorError = null;
+      setGeneratingUi(true);
+      renderTurnsAndHelp();
+      setStatus('s1-chat-stat', mode === 'checkpoint' ? '正在载入上次进度…' : '正在准备本步讲解…');
       try {
         const submitted = await apiJson(`/api/workspaces/code/sessions/${encodeURIComponent(session.session_id)}/start${trackQs()}`, {
           method: 'POST',
@@ -1172,26 +1468,28 @@
         state.activeTaskId = submitted.task_id;
         const detail = await pollTask(submitted.task_id);
         if (detail.status === 'cancelled') {
-          setStatus('s1-chat-stat', '已取消本次开讲任务。', 's1-muted');
+          setStatus('s1-chat-stat', '已停止生成。', 's1-muted');
           return detail;
         }
         if (detail.status !== 'completed') {
-          throw new Error(detail.error || `开讲未完成 (${detail.status})`);
+          throw new Error(detail.error || `生成未完成 (${detail.status})`);
         }
         if (detail.result?.session) {
           replaceSession(detail.result.session);
         }
-        setStatus('s1-chat-stat', submitted.reused ? '已复用进行中的开讲任务并同步结果。' : '已按断点开讲，请先思考并作答。', 's1-status-ok');
+        setStatus('s1-chat-stat', submitted.reused ? '已同步进行中的讲解。' : '', 's1-status-ok');
         return detail;
       } catch (err) {
-        setStatus('s1-chat-stat', '开讲失败：' + (err.message || err), 's1-status-bad');
+        state.lastTutorError = { kind: 'start', mode, errorText: '讲解中断：' + (err.message || err) };
+        setStatus('s1-chat-stat', '', 's1-muted');
+        renderTurnsAndHelp();
         return null;
       } finally {
         state.inFlight = false;
         state.activeTaskId = null;
-        if (sendBtn) sendBtn.disabled = false;
-        if (cancelBtn) cancelBtn.hidden = true;
+        setGeneratingUi(false);
         renderCourseHeader();
+        renderTurnsAndHelp();
       }
     }
 
@@ -1238,11 +1536,16 @@
       renderTurnsAndHelp();
       renderActiveExerciseBar();
       if (isCourseTrack()) {
-        if (state.layoutMode === 'video') void syncMediaStage();
+        if (state.layoutMode === 'video') return syncMediaStage();
       } else {
         renderSourceRefs();
         ensureCurrentTurnSourceLoaded();
       }
+      return Promise.resolve();
+    }
+
+    async function replaceSessionAndSync(updated) {
+      await replaceSession(updated);
     }
 
     async function importBrowserHistory() {
@@ -1281,11 +1584,10 @@
       const text = String(messageOverride ?? input?.value ?? '').trim();
       if (!session || !text || state.inFlight) return null;
       state.inFlight = true;
-      const sendBtn = $('s1-send-btn');
-      const cancelBtn = $('s1-cancel-btn');
-      if (sendBtn) sendBtn.disabled = true;
-      if (cancelBtn) cancelBtn.hidden = false;
-      setStatus('s1-chat-stat', '已提交到代码区后台任务，导师正在结合源码审阅…');
+      state.lastTutorError = null;
+      setGeneratingUi(true);
+      renderTurnsAndHelp();
+      setStatus('s1-chat-stat', '正在生成回复…');
       const streamEl = $('s1-stream-preview');
       if (streamEl) { streamEl.hidden = false; streamEl.textContent = ''; }
       let streamed = '';
@@ -1311,11 +1613,13 @@
           if (streamEl) streamEl.innerHTML = renderTutorMarkdown(streamed);
         });
         if (detail.status === 'cancelled') {
-          setStatus('s1-chat-stat', '已取消本次导师任务。', 's1-muted');
+          setStatus('s1-chat-stat', '已停止生成。', 's1-muted');
           return detail;
         }
         if (detail.status === 'interrupted') {
-          setStatus('s1-chat-stat', '服务重启导致本次导师任务中断，你的草稿已保留，请直接重新提交。', 's1-status-bad');
+          state.lastTutorError = { kind: 'chat', messageOverride, errorText: '讲解中断：服务重启导致本次任务中断' };
+          setStatus('s1-chat-stat', '', 's1-muted');
+          renderTurnsAndHelp();
           return detail;
         }
         if (detail.status !== 'completed') {
@@ -1323,10 +1627,32 @@
         }
         const updatedSession = detail.result?.session;
         if (updatedSession) {
+          const prevStepIdx = Number(session.current_step_index || 0);
+          const prevDoneCount = (session.completed_steps || []).length;
           storageSet(draftStorageKey(updatedSession.session_id), '');
           state.selectedHelp = null;
           if (input) input.value = '';
-          replaceSession(updatedSession);
+          await replaceSessionAndSync(updatedSession);
+          const nextSteps = Array.isArray(updatedSession.steps) ? updatedSession.steps : [];
+          const nextDoneCount = (updatedSession.completed_steps || []).length;
+          const lastTurn = (updatedSession.turns || []).at(-1);
+          if (isCourseTrack() && state.layoutMode === 'video' && (nextDoneCount > prevDoneCount || lastTurn?.step_advanced)) {
+            const nextStepIdx = Number(updatedSession.current_step_index || 0) !== prevStepIdx
+              ? Number(updatedSession.current_step_index || 0)
+              : (prevStepIdx + 1);
+            const hasNext = nextStepIdx < nextSteps.length;
+            mediaStage?.showCompletedCheckpoint?.({
+              completedCount: nextDoneCount,
+              totalCount: nextSteps.length,
+              hasNext,
+              onNext: () => {
+                if (storageGet('studyone:code:rightPane') !== 'tutor') {
+                  setRightPane('slides', false);
+                }
+                void jumpToStepIndex(nextStepIdx, true);
+              },
+            });
+          }
           // Refresh skill graph to reflect server-calculated mastery updates
           try {
             const refreshed = await refreshCoursesMeta();
@@ -1341,17 +1667,20 @@
       } catch (err) {
         if (err.status === 409) {
           await refreshCoursesMeta();
-          setStatus('s1-chat-stat', '会话或模型配置已更新，已自动同步最新版本，请重新提交。', 's1-status-bad');
+          state.lastTutorError = { kind: 'chat', messageOverride, errorText: '讲解中断：会话或模型配置已更新，已同步最新版本' };
         } else {
-          setStatus('s1-chat-stat', '提交失败：' + (err.message || err), 's1-status-bad');
+          state.lastTutorError = { kind: 'chat', messageOverride, errorText: '讲解中断：' + (err.message || err) };
         }
+        setStatus('s1-chat-stat', '', 's1-muted');
+        renderTurnsAndHelp();
         return null;
       } finally {
         state.inFlight = false;
         state.activeTaskId = null;
-        if (sendBtn) sendBtn.disabled = false;
-        if (cancelBtn) cancelBtn.hidden = true;
+        setGeneratingUi(false);
         if (streamEl) streamEl.hidden = true;
+        renderCourseHeader();
+        renderTurnsAndHelp();
       }
     }
 
@@ -1422,13 +1751,60 @@
 
       $('s1-track-select')?.addEventListener('change', e => void switchTrack(e.target.value));
       $('s1-open-ingest-btn')?.addEventListener('click', () => void openIngestModal());
+      $('s1-main-empty-ingest-btn')?.addEventListener('click', () => void openIngestModal());
       $('s1-sidebar-toggle-btn')?.addEventListener('click', () => setSidebarCollapsed(!state.sidebarCollapsed));
-      $('s1-scroll-top-btn')?.addEventListener('click', () => {
-        global.scrollTo?.({ top: 0, behavior: 'smooth' });
+      $('s1-right-tab-slides')?.addEventListener('click', () => setRightPane('slides', true));
+      $('s1-right-tab-tutor')?.addEventListener('click', () => setRightPane('tutor', true));
+      $('s1-right-tab-source')?.addEventListener('click', () => setRightPane('source', false));
+      $('s1-right-tabs')?.addEventListener('keydown', e => {
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+          e.preventDefault();
+          const next = state.rightPane === 'slides' ? 'tutor' : 'slides';
+          setRightPane(next, true);
+          $(next === 'slides' ? 's1-right-tab-slides' : 's1-right-tab-tutor')?.focus?.();
+        }
       });
       setSidebarCollapsed(storageGet('studyone:code:sidebarCollapsed') === '1');
+      const closeHeaderMenu = () => {
+        const pop = $('s1-header-more-popover');
+        const trig = $('s1-header-more-btn');
+        if (pop) pop.hidden = true;
+        trig?.setAttribute?.('aria-expanded', 'false');
+      };
+      $('s1-header-more-btn')?.addEventListener('click', e => {
+        e.stopPropagation?.();
+        const pop = $('s1-header-more-popover');
+        if (!pop) return;
+        const willOpen = Boolean(pop.hidden);
+        pop.hidden = !willOpen;
+        $('s1-header-more-btn')?.setAttribute?.('aria-expanded', String(willOpen));
+      });
       $('s1-layout-toggle-btn')?.addEventListener('click', () => {
+        closeHeaderMenu();
         setLayoutMode(state.layoutMode === 'video' ? 'code' : 'video');
+      });
+      $('s1-export-md')?.addEventListener('click', () => {
+        closeHeaderMenu();
+      });
+      doc.addEventListener('click', e => {
+        const wrap = $('s1-header-menu-wrap');
+        const pop = $('s1-header-more-popover');
+        if (!pop || pop.hidden) return;
+        if (wrap?.contains && !wrap.contains(e.target)) closeHeaderMenu();
+      });
+      doc.addEventListener('keydown', e => {
+        if (e.key === 'Escape') {
+          const pop = $('s1-header-more-popover');
+          if (pop && !pop.hidden) {
+            closeHeaderMenu();
+            $('s1-header-more-btn')?.focus?.();
+          }
+          const tf = $('s1-topic-form');
+          if (tf && !tf.hidden) {
+            tf.hidden = true;
+            renderSessionsList();
+          }
+        }
       });
 
       const courseSelect = $('s1-course-select');
@@ -1443,7 +1819,9 @@
         try {
           await createTopic(inp?.value);
           if (inp) inp.value = '';
-          setStatus('s1-code-status', '已新建独立专题断点。', 's1-status-ok');
+          const tf = $('s1-topic-form');
+          if (tf) tf.hidden = true;
+          setStatus('s1-code-status', '已新建专题会话。', 's1-status-ok');
         } catch (err) {
           setStatus('s1-code-status', err.message || String(err), 's1-status-bad');
         }
@@ -1457,11 +1835,12 @@
         const ref = e.currentTarget?.dataset?.ref;
         if (ref) void loadSource(ref);
       });
+      const scrollBehavior = () => (global.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ? 'auto' : 'smooth');
       $('s1-source-tabs-prev')?.addEventListener('click', () => {
-        $('s1-source-tabs')?.scrollBy?.({ left: -180, behavior: 'smooth' });
+        $('s1-source-tabs')?.scrollBy?.({ left: -180, behavior: scrollBehavior() });
       });
       $('s1-source-tabs-next')?.addEventListener('click', () => {
-        $('s1-source-tabs')?.scrollBy?.({ left: 180, behavior: 'smooth' });
+        $('s1-source-tabs')?.scrollBy?.({ left: 180, behavior: scrollBehavior() });
       });
 
       $('s1-answer')?.addEventListener('input', e => {
@@ -1475,7 +1854,17 @@
 
       $('s1-chat-form')?.addEventListener('submit', e => {
         e.preventDefault();
+        if (state.inFlight) {
+          void cancelActiveTask();
+          return;
+        }
         void submitAnswer();
+      });
+      $('s1-send-btn')?.addEventListener('click', e => {
+        if (state.inFlight) {
+          e.preventDefault();
+          void cancelActiveTask();
+        }
       });
       $('s1-cancel-btn')?.addEventListener('click', () => void cancelActiveTask());
 
@@ -1498,12 +1887,13 @@
       const initialCourse = params.get('course') && state.courses[params.get('course')]
         ? params.get('course')
         : (state.courses['D1/main'] ? 'D1/main' : ids[0]);
+      syncEmptyCourseState();
       if (initialCourse) {
         if (courseSelect) courseSelect.value = initialCourse;
         await loadCourseSessions(initialCourse, params.get('session'));
       } else {
         setStatus('s1-code-status', isCourseTrack()
-          ? '该课程空间尚未发布讲次，请点击「+ 导入课程」。'
+          ? ''
           : '未在 docs/tutor/modules/ 发现课程模块。', isCourseTrack() ? 's1-muted' : 's1-status-bad');
       }
       return catalog;
@@ -1515,6 +1905,7 @@
       loadTracks,
       switchTrack,
       setLayoutMode,
+      setRightPane,
       setSidebarCollapsed,
       openIngestModal,
       selectExercise,

@@ -201,60 +201,13 @@ function collectFigureContext(paras, selection, sizes, item = null) {
 }
 
 
-$('#figure-explain').onclick = async () => {
-  const selection = figureSelection;
-  if (!selection || selection.loading) return;
-  if (selection.result) { openFigureRecord(selection.result.record.id); return; }
-  const path = state.path, token = state.annoToken;
-  if (selection.manual) {
+$('#figure-explain').onclick = () => {
+  if (!figureSelection) return;
+  if (typeof globalThis.discussFigureRegion === 'function') {
     hideRegionToolbar();
-    if ($('#panel').hidden) setSidebarCollapsed(false);
-    showTab('figure');
+    return globalThis.discussFigureRegion(figureSelection);
   }
-  selection.loading = true;
-  $('#figure-explain').disabled = true;
-  $('#figure-explain').textContent = '正在解读…';
-  $('#figure-status').textContent = '正在解读并对照图像、原文核对…';
-  try {
-    const context = selection.manual
-      ? {paragraphs: state.paras
-          .map((p, idx) => ({idx, distance: p.kind === 'body' && p.page === selection.page
-            ? figureDistance(p, selection, state.sizes) : Infinity}))
-          .filter(p => p.distance <= .08)
-          .sort((a, b) => a.distance - b.distance)
-          .slice(0, 4)
-          .map(({idx}) => ({idx}))}
-      : selection.context;
-    const response = await fetch('/api/figure', {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({path, page: selection.page, bounds: selection.bounds, context, manual: selection.manual}),
-    });
-    const data = await response.json();
-    if (token !== state.annoToken || path !== state.path) return;
-    if (data.meta) {
-      usageAdd(data.meta);
-      saveStore({usage: state.usage}, path);
-    }
-    if (!response.ok || data.error) throw new Error(data.error || '图表解读失败');
-    selection.result = data;
-    figureRecords = figureRecords.filter(r => r.id !== data.record.id);
-    figureRecords.push(data.record);
-    renderFigureHistory();
-    if (selection !== figureSelection) return;
-    $('#figure-preview').hidden = true;
-    $('#figure-preview').removeAttribute('src');
-    openFigureRecord(data.record.id);
-    $('#figure-status').textContent = `第 ${selection.page} 页 · 图表解读完成`;
-  } catch (err) {
-    if (selection !== figureSelection || token !== state.annoToken) return;
-    $('#figure-status').textContent = '解读失败：' + (err.message || err);
-  } finally {
-    selection.loading = false;
-    if (selection === figureSelection) {
-      $('#figure-explain').disabled = false;
-      $('#figure-explain').textContent = selection.result ? '查看已保存解读' : '解读图表';
-    }
-  }
+  $('#figure-status').textContent = '讨论模块未加载，请刷新页面后重试';
 };
 function renderFigureExplanation(data, root) {
   root.replaceChildren();
@@ -389,6 +342,7 @@ function paintFigureRecordTargets(wrap, pno) {
     target.onclick = e => {
       if (figureMode) return;
       e.stopPropagation();
+      if (typeof globalThis.discussFigureRegion === 'function') return globalThis.discussFigureRegion({page:record.page,bounds:record.location_bounds || record.bounds},record.title);
       const idx = state.paras.findIndex(p => p.kind === 'caption' && recordMatchesParagraph(record,p));
       if (idx >= 0) select(idx);
       else {

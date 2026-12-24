@@ -22,7 +22,6 @@ sys.path.insert(0, os.path.join(ROOT, "vendor", "pymupdf_pkg"))
 
 import llm  # noqa: E402
 import ask_check  # noqa: E402
-import ask_pipeline  # noqa: E402
 import summary_pipeline  # noqa: E402
 import claim_check  # noqa: E402
 import figure  # noqa: E402
@@ -344,7 +343,7 @@ def save_paper(payload):
     """Merge incremental client results (parse, summary, annots, notes, asks) into the store."""
     sha, full, rel = paper_sha(payload)
     patch = {k: payload.get(k) for k in
-             ("parse", "summary", "summary_meta", "repro", "annots", "note", "edit_note", "entry", "del_entry", "note_reanchor", "del_note", "ask", "usage", "del_figure", "del_ask", "reading_goal", "reading_discipline", "reading_bookmark", "repro_resources") if k in payload}
+             ("parse", "summary", "summary_meta", "repro", "annots", "note", "edit_note", "entry", "del_entry", "note_reanchor", "del_note", "ask", "usage", "del_figure", "del_ask", "reading_goal", "reading_discipline", "reading_bookmark", "repro_resources", "highlight", "del_highlight") if k in payload}
     context = workspaces.ACTIVE.get()
     if context and context.workspace == "books" and "book_progress" in payload:
         if not isinstance(payload["book_progress"], dict):
@@ -364,10 +363,11 @@ def save_paper(payload):
         "entries": len(data.get("entries") or []),
         "asks": len(data.get("asks") or []),
         "annots": len(data.get("annots") or {}),
+        "highlights": len(data.get("highlights") or []),
     }}
     if 'parse' in patch or 'note_reanchor' in patch:
         result['reading_bundle'] = {k: data.get(k) for k in
-            ('notes', 'entries', 'asks', 'ask_reviews', 'reading_bookmark', 'figures', 'reading_goal', 'reading_discipline', 'repro_resources', 'book_progress')}
+            ('notes', 'entries', 'asks', 'ask_reviews', 'reading_bookmark', 'figures', 'reading_goal', 'reading_discipline', 'repro_resources', 'book_progress', 'highlights')}
     return result
 
 
@@ -506,10 +506,20 @@ class Handler(SimpleHTTPRequestHandler):
                 data, mime = track.page(tail[1], int(tail[3]), query.get("format", ["png"])[0],
                                         int(query.get("dpi", ["150"])[0]))
                 return self.course_bytes(data, mime)
+        if tail == ["course-source"] and method == "GET":
+            name = (query.get("name") or [""])[0]
+            rel = (query.get("rel") or [None])[0]
+            info = track.summary()
+            return self.send_json(course_tracks.find_course_source(
+                context.root, info.get("title") or track.track_id, name, rel_path=rel))
         if tail == ["lectures"] and method == "GET":
             with track.release() as (_, published, _):
                 return self.send_json({"lectures": [
-                    {**row, "published_version": published.get(row["lec_id"], {}).get("published_version")}
+                    {
+                        **row,
+                        "published_version": published.get(row["lec_id"], {}).get("published_version"),
+                        "published_draft_version": published.get(row["lec_id"], {}).get("draft_version"),
+                    }
                     for row in track.lectures()]})
         if tail == ["lectures", "ingest"] and method == "POST":
             row = course_ingest_manager(context).submit(track, payload, llm.snapshot())
@@ -652,6 +662,8 @@ class Handler(SimpleHTTPRequestHandler):
                 if not self.local_study():
                     return self.send_json({"error": "仅限本机使用"}, 403)
                 import subscription
+                if query.get("provider") == ["agy"]:
+                    return self.send_json(subscription.agy_status(query.get("refresh_models") == ["1"]))
                 return self.send_json(subscription.status(query.get("refresh_models") == ["1"]))
             if path == "/api/asr/status":
                 if not self.local_study():
@@ -690,15 +702,13 @@ class Handler(SimpleHTTPRequestHandler):
                         return self.send_file(context.resolve(pieces[1])[1])
                 finally:
                     workspaces.ACTIVE.reset(token)
-            if path in ("/api/papers", "/api/library") or path.startswith("/pdf/"):
+            if path == "/api/papers" or path.startswith("/pdf/"):
                 self.check_workspace("literature", query.get("workspace", []))
                 context = self.context("literature", legacy=True)
                 token = workspaces.ACTIVE.set(context)
                 try:
                     if path == "/api/papers":
                         return self.send_json({"papers": list_papers()})
-                    if path == "/api/library":
-                        return self.send_json({"library": store.library()})
                     rel = unquote(path[5:].lstrip("/"))
                     if context:
                         return self.send_file(context.resolve(path=rel)[1])
@@ -1049,8 +1059,50 @@ class Handler(SimpleHTTPRequestHandler):
                 if DEMO or (snapshot[channel].get("provider") and not self.local_study()):
                     return self.send_json({"ok": False, "error": "此处无法测试模型通道"}, 403)
                 return self.send_json(llm.test_connection(channel))
-            vision = route in ("/api/figure", "/api/equation-read")
-            text_routes = {"/api/jump1", "/api/annotate", "/api/ask", "/api/ask-check",
+            if route == "/api/translate":
+                if not self.local_study():
+                    return self.send_json({"error": "翻译仅限本机使用"}, 403)
+                text = str(payload.get("text") or "").strip()
+                if not text or len(text) > 2000:
+                    raise ValueError("翻译文本长度须在 1–2000 字符内")
+                mode = str(payload.get("mode") or "fast").strip()
+                context_text = str(payload.get("context") or "").strip()[:1500]
+                if mode == "context":
+                    prompt_body = f"选词/句子：\n{text}" + (f"\n\n所在段落语境：\n{context_text}" if context_text else "")
+                    reply, _ = llm.chat([
+                        {"role": "system", "content": (
+                            "你是科研文献双语阅读助手。请用简洁中文给出准确译文，并结合所在段落语境用 1–2 句话点出关键术语或长难句结构。"
+                            "不要输出寒暄、免责声明或多余标题。"
+                        )},
+                        {"role": "user", "content": prompt_body},
+                    ], temperature=0.2, max_tokens=600, timeout=60, json_mode=False)
+                    return self.send_json({"ok": True, "mode": "context", "translated": (reply or "").strip(), "dict": []})
+                import urllib.parse
+                import urllib.request
+                qs = urllib.parse.urlencode({"client": "gtx", "sl": "auto", "tl": "zh-CN", "q": text}) + "&dt=t&dt=bd"
+                req = urllib.request.Request(
+                    "https://translate.googleapis.com/translate_a/single?" + qs,
+                    headers={"User-Agent": "Mozilla/5.0"},
+                    method="GET",
+                )
+                try:
+                    with llm._open(req, 12) as resp:
+                        raw = json.loads(resp.read().decode("utf-8", "replace"))
+                    translated = "".join(str(seg[0]) for seg in (raw[0] or []) if isinstance(seg, list) and seg and seg[0]).strip()
+                    dict_entries = []
+                    if isinstance(raw, list) and len(raw) > 1 and isinstance(raw[1], list):
+                        for group in raw[1][:4]:
+                            if isinstance(group, list) and len(group) >= 2:
+                                pos = str(group[0] or "").strip()
+                                terms = [str(t).strip() for t in (group[1] or [])[:6] if t]
+                                if pos and terms:
+                                    dict_entries.append({"pos": pos, "terms": terms})
+                    source_lang = str(raw[2]) if isinstance(raw, list) and len(raw) > 2 and raw[2] else "auto"
+                    return self.send_json({"ok": True, "mode": "fast", "translated": translated, "dict": dict_entries, "source_lang": source_lang})
+                except Exception as exc:
+                    return self.send_json({"ok": False, "mode": "fast", "error": f"即时翻译请求失败（{type(exc).__name__}），可点击「语境精解」改用当前模型翻译"}, 502)
+            vision = route == "/api/equation-read"
+            text_routes = {"/api/jump1", "/api/annotate", "/api/ask-check",
                            "/api/claim-check", "/api/explain", "/api/repro"}
             calls_model = vision or route in text_routes or (route == "/api/compare" and payload.get("explain") is True)
             if calls_model and snapshot["vision" if vision else "text"].get("provider") and not Handler.local_study(self):
@@ -1058,7 +1110,7 @@ class Handler(SimpleHTTPRequestHandler):
             if vision:
                 deadline_token = llm._DEADLINE.set(time.monotonic() + 360)
             if namespace and payload.get("async") is True:
-                if route not in text_routes | {"/api/figure", "/api/equation-read", "/api/parse"}:
+                if route not in text_routes | {"/api/equation-read", "/api/parse"}:
                     raise ValueError("此操作暂不支持后台提交")
                 if not self.local_study():
                     return self.send_json({"error": "仅限本机任务"}, 403)
@@ -1212,6 +1264,9 @@ class Handler(SimpleHTTPRequestHandler):
             _LEGACY_TUTOR_LIMIT.release()
 
     def dispatch_post(self, route, payload):
+        if route == "/api/discussion":
+            import discussion
+            return discussion.handle(self, payload)
         if route == '/api/export-notes':
             from urllib.parse import parse_qs, quote
             try:
@@ -1239,9 +1294,9 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if route == "/api/upload":
             return self.handle_upload()
-        if route not in ("/api/equation-read", "/api/table-read", "/api/table-region", "/api/figure-catalogue", "/api/compare", "/api/parse", "/api/jump1", "/api/annotate", "/api/ask", "/api/repro",
+        if route not in ("/api/equation-read", "/api/table-read", "/api/table-region", "/api/figure-catalogue", "/api/compare", "/api/parse", "/api/jump1", "/api/annotate", "/api/repro",
                          "/api/open", "/api/store", "/api/zhihu", "/api/paper/delete", "/api/explain",
-                         "/api/settings", "/api/settings/test", "/api/figure", "/api/claim-check", "/api/ask-check"):
+                         "/api/settings", "/api/settings/test", "/api/claim-check", "/api/ask-check"):
             return self.send_json({"error": "unknown api"}, 404)
         try:
             if route == '/api/table-region':
@@ -1380,30 +1435,6 @@ class Handler(SimpleHTTPRequestHandler):
                 with _STORE_LOCK:
                     store.merge(sha,{"claim_review":result},path=rel)
                 return self.send_json({"review":result,"cached":False})
-            if route == "/api/figure":
-                sha, full, rel = paper_sha(payload)
-                parsed = reader_parse(payload, sha, full)
-                try:
-                    result = figure.explain(full, parsed, payload)
-                except figure.FigureOutputError as exc:
-                    return self.send_json({"error": str(exc), "meta": exc.meta}, 400)
-                with _STORE_LOCK:
-                    store.merge(sha, {"figure_record": result["record"]}, path=rel)
-                return self.send_json(result)
-            if route == "/api/ask":
-                q = (payload.get("question") or "").strip()
-                if not q:
-                    return self.send_json({"error": "问题为空"}, 400)
-                idx = payload.get("idx")
-                idx = int(idx) if isinstance(idx, (int, float)) else None
-                sha, _full, rel = paper_sha(payload)
-                parsed = reader_parse(payload, sha, _full)
-                res = ask_pipeline.complete(parsed,q,idx=idx,summary=payload.get("summary"))
-                patch = {"ask":res["record"]}
-                if res.get("review"):patch["ask_review"] = res["review"]
-                with _STORE_LOCK:
-                    store.merge(sha,patch,path=rel)
-                return self.send_json({"file":parsed["file"],**res})
             if route == "/api/annotate":
                 batch = [int(x) for x in (payload.get("batch") or [])][:6]
                 if not batch:

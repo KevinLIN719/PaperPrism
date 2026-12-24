@@ -6,7 +6,6 @@ function section(start, end) { return script.slice(script.indexOf(start), script
 const source = section('const noteDrafts =', 'async function run()') +
   section('async function run()', 'async function restoreBundle(') +
   section('function select(', 'function renderNotes(') +
-  section('async function askQuestion()', 'function bindCites(') +
   section('async function annotateAll(', 'function renderAnnotations(') +
   section('async function summarize()', 'function renderSummary(');
 const deferred = () => { let resolve, reject; const promise = new Promise((a,b) => {resolve=a;reject=b;}); return {promise,resolve,reject}; };
@@ -40,6 +39,12 @@ vm.createContext(ctx); vm.runInContext(source,ctx);
 const run=code=>vm.runInContext(code,ctx);
 function reset(){requests=[];stores=[];tabs=[];saved=async()=>({ok:true});ctx.state={path:'A',annoToken:10,paras:[para('one'),para('two')],notes:[],asks:[],annots:{},summary:null,sel:-1,statsBase:''};el('#pick').value='B';el('#askgo').disabled=false;}
 (async()=>{
+ reset(); el('#askbox').classList.contains=name=>name==='on';
+ let scopeUpdates=0;ctx.updateAskScope=()=>scopeUpdates++;
+ el('#askq').value='discussion draft';ctx.select(1);
+ assert.deepEqual(tabs,[]);assert.equal(ctx.state.sel,1);assert.equal(scopeUpdates,1);
+ assert.equal(el('#askq').value,'discussion draft');
+ el('#askbox').classList.contains=()=>false;
  reset();ctx.select(0);panel.box.value='draft A';panel.box.events.input();panel.box.focus();panel.box.selectionStart=2;panel.box.selectionEnd=4;
  ctx.select(0,true);assert.equal(panel.box.value,'draft A');assert.equal(ctx.document.activeElement,panel.box);assert.equal(panel.box.selectionStart,2);assert.deepEqual(tabs,['para']);
  ctx.select(1);panel.box.value='draft two';ctx.select(0);assert.equal(panel.box.value,'draft A');
@@ -58,7 +63,6 @@ function reset(){requests=[];stores=[];tabs=[];saved=async()=>({ok:true});ctx.st
  reset();let count=0;ctx.fetch=async(url,o)=>{requests.push({url,body:JSON.parse(o.body)});if(!count++)throw Error('temporary');return {ok:true,json:async()=>({items:[{idx:0},{idx:1}]})};};await ctx.annotateAll();assert.equal(requests.length,2);assert(requests.every(r=>r.body.path==='A'));assert.equal(stores[0].path,'A');
  reset();gate=deferred();ctx.fetch=async(url,o)=>{requests.push({url,body:JSON.parse(o.body)});return gate.promise;};task=ctx.summarize();assert.equal(requests[0].body.path,'A');ctx.state.annoToken++;el('#sumcard').innerHTML='new paper';el('#sum').disabled=true;
  gate.resolve({json:async()=>({error:'old error'})});await task;assert.equal(el('#sumcard').innerHTML,'new paper');assert.equal(el('#sum').disabled,true);
- reset();gate=deferred();ctx.fetch=()=>gate.promise;el('#askq').value='question';task=ctx.askQuestion();ctx.state.annoToken++;ctx.state.asks=[];el('#askgo').disabled=true;gate.reject(Error('late error'));await task;assert.equal(ctx.state.asks.length,0);assert.equal(el('#askgo').disabled,true);
  // Opening immediately invalidates old controls; late /open responses never restore A over B.
  reset();ctx.select(0);panel.box.value='survive open';el('#askq').value='A question';const opens=[];ctx.restoreBundle=async(b)=>opens.push(b.name);
  const a=deferred(), b=deferred();ctx.fetch=async(url,o)=>JSON.parse(o.body).path==='A'?a.promise:b.promise;

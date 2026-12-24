@@ -11,7 +11,7 @@ function notebookEntries(paras, notes, marks, asks, figures, saved=[]) {
   }
   for (const mark of marks) entries.push({kind:'书签', page:mark.page, text:mark.question || '未填写问题', detail:mark.text, record:mark});
   for (const ask of asks) if (!ask.pending && !ask.error) {
-    entries.push({kind:'追问',page:ask.sources?.[0]?.page,text:ask.q,detail:ask.a,record:ask});
+    entries.push({kind:'讨论',page:ask.sources?.[0]?.page,text:(ask.discussion_title ? ask.discussion_title+' · ' : '')+ask.q,detail:ask.a,record:ask});
   }
   for (const fig of figures) entries.push({kind:'图表',page:fig.page,text:fig.title || '图表解读',
     detail:fig.result?.reading,record:fig});
@@ -46,12 +46,12 @@ function clearParagraphSelection() {
   noteEditor = null;
   state.sel = -1;
   document.querySelectorAll('.hit.on').forEach(el=>el.classList.remove('on'));
-  $('#pbody').innerHTML = '<p class="hint">选择原文段落后，可在这里阅读和批注。</p>';
+  $('#pbody').innerHTML = '<p class="hint">点击段落查看</p>';
 }
 function updateAskScope() {
   const root = $('#ask-scope'), p = state.paras[state.sel];
-  root.textContent = p ? '引用第 '+p.page+' 页 · '+p.text.slice(0,55) : '根据问题检索本篇原文选段';
-  if (!$('#askq').disabled) $('#askhint').textContent = p ? '选中段落和相关原文将随问题发送' : '根据问题检索相关原文';
+  root.textContent = p ? '引用第 '+p.page+' 页 · '+p.text.slice(0,55) : '';
+  if (!$('#askq').disabled) $('#askhint').textContent = '';
   if (p) {
     const clear = document.createElement('button');
     clear.textContent = '取消选段';
@@ -71,7 +71,6 @@ function resetNotebook() {
   else showTab('sum');
 }
 function syncReadingOverview() {
-  $('#overview-goal').value = $('#reading-goal').value;
   const pending = state.notes.filter(n=>n.anchor_status==='unresolved').length;
   $('#notes-count').textContent = pending ? ' · '+pending : '';
   $('#notes-count').title = pending ? pending+' 条批注待定位' : '';
@@ -131,7 +130,7 @@ function renderNotebook() {
     }
     if (item.detail) {
       const details=document.createElement('details'), summary=document.createElement('summary'), source=document.createElement('p');
-      summary.textContent=item.kind==='追问' ? '查看回答' : item.kind==='图表' ? '查看解读' : '查看原文快照';
+      summary.textContent=item.kind==='讨论' ? '查看回答' : item.kind==='图表' ? '查看解读' : '查看原文快照';
       if(item.custom) summary.textContent=record.source?.kind==='table-row'?'查看表头与行数据':'模型解读与来源';
       source.textContent=item.detail; details.append(summary,source); row.appendChild(details);
       if(item.custom && record.source?.kind!=='table-row') renderInlineMath(source);
@@ -155,9 +154,8 @@ function renderNotebook() {
     } else if (item.kind==='个人批注') action('回到原文',()=>revealPara(Number(record.idx)));
     else if (item.kind==='书签') action('回到书签',()=>revealReadingBookmark(record));
     else if (item.kind==='图表') action('查看图表',()=>openFigureRecord(record.id));
-    else action('查看追问',()=>{
+    else action('返回讨论',()=>{
       showTab('ask');renderAsks(record.id);
-      [...$('#askhist').querySelectorAll('.qhis')].find(el=>el.dataset.askId===String(record.id))?.scrollIntoView({block:'nearest'});
     });
     if(!item.custom && record.id && ['个人批注','待定位'].includes(item.kind)) {
       action('编辑',()=>openReadingEditor(record,true));
@@ -181,10 +179,4 @@ $('#notebook-tag').onchange=applyNotebookFilters;
 $('#notebook-reset').onclick=()=>resetNotebookFilters();
 $('#notebook-pending').onclick=()=>resetNotebookFilters('待解决');
 $('#notebook-export').onclick=()=>$('#reading-export').click();
-$('#overview-goal').innerHTML=$('#reading-goal').innerHTML;
-$('#overview-goal').onchange=()=>{
-  $('#reading-goal').value=$('#overview-goal').value;
-  $('#reading-goal').dispatchEvent(new Event('change'));
-};
 $('#reading-goal').addEventListener('change',syncReadingOverview);
-$('#overview-route').onclick=()=>showTab('route');

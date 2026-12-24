@@ -21,6 +21,7 @@ function openLayoutEditor(data,apply,readFailed){
       <p class="layout-narrow">窄窗口会合并两栏，右栏在前。恢复宽屏后自动分开。</p>
       <div class="layout-options"></div>
       <div class="layout-appearance"></div>
+      <div class="layout-mascot" hidden></div>
       <div class="layout-profiles">
         <select aria-label="我的布局"></select><button data-act="delete">移除</button>
         <input placeholder="布局名称" aria-label="布局名称" maxlength="32"><button data-act="save">另存为</button>
@@ -32,10 +33,38 @@ function openLayoutEditor(data,apply,readFailed){
   const find=selector=>dialog.querySelector(selector);
   const message=find('.layout-message'),profiles=find('.layout-profiles select'),nameField=find('.layout-profiles input');
   let draft=data.current,selected,drag=null;
+  let draftMascot=globalThis.StudyOneMascot?.savedId ? globalThis.StudyOneMascot.savedId() : null;
   const updateTheme=ReadingTheme.controls(find('.layout-appearance'),value=>{
     draft.appearance=value;
     markPreset();
   });
+  const mascotBox=find('.layout-mascot');
+  function renderMascotPicker(){
+    if(!mascotBox||!globalThis.StudyOneMascot?.list)return;
+    mascotBox.hidden=false;
+    mascotBox.innerHTML='<b>伴读助手形象</b><div class="mascot-choices" role="group" aria-label="选择伴读助手形象"></div><small>点击即时预览右下角伴读助手，点击「应用布局」后保存。</small>';
+    const row=mascotBox.querySelector('.mascot-choices');
+    const items=[...globalThis.StudyOneMascot.list(),{id:'off',name:'隐藏助手',tagline:'不显示伴读',idle:''}];
+    for(const item of items){
+      const btn=document.createElement('button');
+      btn.type='button';btn.dataset.mascot=item.id;
+      btn.setAttribute('aria-pressed',String(draftMascot===item.id));
+      if(item.idle){
+        const img=document.createElement('img');img.src=item.idle;img.alt='';img.width=32;img.height=32;
+        btn.append(img);
+      }
+      const label=document.createElement('span');label.textContent=item.name;
+      btn.append(label);
+      btn.title=item.tagline||'';
+      btn.onclick=()=>{
+        draftMascot=item.id;
+        globalThis.StudyOneMascot.preview(item.id);
+        for(const other of row.children)other.setAttribute('aria-pressed',String(other.dataset.mascot===draftMascot));
+      };
+      row.append(btn);
+    }
+  }
+  renderMascotPicker();
   function selectFirst(){selected=draft.right[0]||draft.left[0]||core.hidden(draft)[0];}
   const list=side=>side==='hidden'?core.hidden(draft):draft[side];
   const group=()=>draft.left.includes(selected)?'left':draft.right.includes(selected)?'right':'hidden';
@@ -173,7 +202,12 @@ function openLayoutEditor(data,apply,readFailed){
     if(['left','right','hidden'].includes(act))move(act);
     if(act==='up')move(side,items[index-1]);
     if(act==='down')move(side,items[index+2]);
-    if(act==='reset')choose(core.presets[0]);
+    if(act==='reset'){
+      choose(core.presets[0]);
+      if(globalThis.StudyOneMascot?.preview){
+        draftMascot='owl';globalThis.StudyOneMascot.preview('owl');renderMascotPicker();
+      }
+    }
     if(act==='close')dialog.close();
     if(act==='save'){
       const name=nameField.value.trim();
@@ -190,7 +224,11 @@ function openLayoutEditor(data,apply,readFailed){
       refreshProfiles();message.textContent='点击「应用布局」后移除方案，取消可放弃更改。';
     }
     if(act==='apply'){
-      try{apply({...data,current:draft});dialog.close();}
+      try{
+        apply({...data,current:draft});
+        if(draftMascot!==null&&globalThis.StudyOneMascot?.set)globalThis.StudyOneMascot.set(draftMascot);
+        dialog.close();
+      }
       catch{message.textContent='布局未能保存，请检查浏览器本地存储。';}
     }
   };
@@ -265,6 +303,7 @@ function openLayoutEditor(data,apply,readFailed){
   window.addEventListener('resize',sizePreview);
   dialog.onclose=()=>{
     ReadingTheme.endPreview();
+    globalThis.StudyOneMascot?.endPreview?.();
     window.removeEventListener('resize',sizePreview);
     dialog.remove();
   };

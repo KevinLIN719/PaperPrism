@@ -19,49 +19,61 @@
           <select id="s1-track-select" aria-label="切换知识空间">
             <option value="studyone-code">StudyOne 代码框架</option>
           </select>
-          <button type="button" class="s1-btn s1-btn-sm" id="s1-open-ingest-btn" title="导入课程录像、逐字稿与课件 PDF">+ 导入</button>
+          <button type="button" class="s1-btn s1-btn-sm" id="s1-open-ingest-btn" title="导入课程录像、逐字稿与课件 PDF">导入</button>
         </div>
       </div>
 
       <div class="s1-sidebar-content" id="s1-sidebar-content">
-      <div id="s1-course-roadmap" class="s1-course-roadmap" hidden></div>
+        <div class="s1-sidebar-tree-zone" id="s1-sidebar-tree-zone" hidden>
+          <div id="s1-course-roadmap" class="s1-course-roadmap" hidden></div>
 
-      <div id="s1-skill-tree-sidebar" class="s1-skill-sidebar"></div>
-
-      <div class="s1-course-select-wrap" id="s1-course-select-wrap">
-        <hr class="s1-divider">
-        <div class="s1-field">
-          <select id="s1-course-select" aria-label="选择课程模块"></select>
+          <div class="s1-course-select-wrap" id="s1-course-select-wrap" hidden>
+            <div class="s1-field">
+              <select id="s1-course-select" aria-label="选择课程模块"></select>
+            </div>
+          </div>
         </div>
-      </div>
 
-      <h3>专题会话</h3>
-      <div class="s1-session-list" id="s1-session-list"></div>
-      <form class="s1-inline-form" id="s1-topic-form">
-        <input id="s1-topic-input" type="text" placeholder="新专题名" aria-label="新专题名">
-        <button type="submit" class="s1-btn">新建</button>
-      </form>
+        <div class="s1-sidebar-foot">
+          <div id="s1-skill-tree-sidebar" class="s1-skill-sidebar"></div>
 
-      <div class="s1-legacy-notice" id="s1-legacy-browser-box" hidden>
-        <p id="s1-legacy-browser-copy" style="margin:0 0 8px"></p>
-        <button type="button" class="s1-btn" id="s1-legacy-browser-import">复制到当前会话</button>
-      </div>
+          <div class="s1-session-list" id="s1-session-list"></div>
+          <form class="s1-inline-form" id="s1-topic-form" hidden>
+            <input id="s1-topic-input" type="text" placeholder="新专题名" aria-label="新专题名">
+            <button type="submit" class="s1-btn s1-btn-outline s1-btn-sm">新建</button>
+          </form>
 
-      <p class="s1-muted s1-inline-status" id="s1-code-status" role="status"></p>
+          <div class="s1-legacy-notice" id="s1-legacy-browser-box" hidden>
+            <p id="s1-legacy-browser-copy" style="margin:0 0 8px"></p>
+            <button type="button" class="s1-btn s1-btn-outline s1-btn-sm" id="s1-legacy-browser-import">复制到当前会话</button>
+          </div>
+
+          <p class="s1-muted s1-inline-status" id="s1-code-status" role="status"></p>
+        </div>
       </div>
     </aside>
 
     <section class="s1-panel s1-panel-mid" aria-label="本轮任务与证据对照">
-      <div class="s1-course-card">
+      <div class="s1-main-empty" id="s1-main-empty" hidden>
+        <p class="s1-main-empty-copy">还没有课程。导入第一节课的录像、逐字稿或课件</p>
+        <button type="button" class="s1-btn s1-btn-primary" id="s1-main-empty-ingest-btn">导入课程</button>
+      </div>
+
+      <div class="s1-course-card" id="s1-course-card">
         <div class="s1-course-card-top">
           <h1 id="s1-code-title">课程与知识学习</h1>
           <div class="s1-course-card-actions">
-            <button type="button" class="s1-btn s1-btn-sm" id="s1-layout-toggle-btn" hidden>视频主体布局</button>
-            <span class="s1-node-progress-pill" id="s1-step-badge">0/0 步</span>
-            <a class="s1-btn s1-btn-sm" id="s1-export-md" style="text-decoration:none" href="#">导出断点</a>
+            <span class="s1-node-progress-pill" id="s1-step-badge" hidden>0/0 步</span>
+            <div class="s1-more-menu" id="s1-header-menu-wrap">
+              <button type="button" class="s1-btn s1-btn-sm s1-more-trigger" id="s1-header-more-btn" aria-haspopup="menu" aria-expanded="false" aria-label="更多操作">⋯</button>
+              <div class="s1-more-popover" id="s1-header-more-popover" role="menu" hidden>
+                <button type="button" class="s1-btn s1-more-item" role="menuitem" id="s1-layout-toggle-btn" hidden>切换到讲练布局</button>
+                <a class="s1-btn s1-more-item" role="menuitem" id="s1-export-md" style="text-decoration:none" href="#">导出学习记录</a>
+              </div>
+            </div>
           </div>
         </div>
-        <p class="s1-kv" id="s1-step-headline"><strong id="s1-code-state"></strong><span id="s1-code-goal"></span></p>
+        <p class="s1-kv" id="s1-step-headline"><span id="s1-code-state"></span><span id="s1-code-goal"></span></p>
         <p class="s1-kv s1-kv-question" id="s1-code-question-row" hidden><strong>当前题：</strong><span id="s1-code-question"></span></p>
         <span class="s1-review-pill" id="s1-review-dates" hidden></span>
       </div>
@@ -106,19 +118,26 @@
       </div>
     </section>
 
-    <aside class="s1-panel s1-panel-slides" id="s1-slides-panel" hidden aria-label="课程课件展示"></aside>
-
-    <section class="s1-panel s1-panel-tutor" id="s1-panel-tutor" aria-label="Tutor 讲练区">
-      <div class="s1-tutor-head">
-        <div style="display:flex;align-items:center;gap:8px">
-          <h2 style="margin:0">Tutor 讲练</h2>
-          <button type="button" class="s1-btn s1-btn-sm" id="s1-scroll-top-btn" hidden>↑ 视频与课件</button>
-        </div>
-        <div class="s1-start-actions" id="s1-start-bar">
-          <button type="button" class="s1-btn s1-btn-sm" id="s1-start-checkpoint-btn" title="从当前断点恢复并展示本步随堂练习">▶ 恢复断点</button>
-          <button type="button" class="s1-btn s1-btn-sm s1-btn-primary" id="s1-start-llm-btn" title="由 AI 导师结合本步材料讲解">✨ 导师讲授</button>
-        </div>
+    <div class="s1-panel s1-right-col" id="s1-right-col">
+      <div class="s1-right-tabs" id="s1-right-tabs" role="tablist" aria-label="右栏视图切换" hidden>
+        <button type="button" class="s1-btn s1-right-tab is-active" id="s1-right-tab-slides" role="tab" aria-selected="true" aria-controls="s1-slides-panel" data-right-pane="slides">课件</button>
+        <button type="button" class="s1-btn s1-right-tab" id="s1-right-tab-tutor" role="tab" aria-selected="false" aria-controls="s1-panel-tutor" data-right-pane="tutor">Tutor</button>
+        <button type="button" class="s1-btn s1-right-tab" id="s1-right-tab-source" role="tab" aria-selected="false" aria-controls="s1-source-viewer-panel" data-right-pane="source" hidden>源码</button>
       </div>
+
+      <aside class="s1-panel-slides" id="s1-slides-panel" role="tabpanel" aria-labelledby="s1-right-tab-slides" hidden aria-label="课程课件展示"></aside>
+      <aside class="s1-panel-course-source" id="s1-source-viewer-panel" role="tabpanel" aria-labelledby="s1-right-tab-source" hidden aria-label="课程源码文本"></aside>
+
+      <section class="s1-panel-tutor" id="s1-panel-tutor" role="tabpanel" aria-labelledby="s1-right-tab-tutor" aria-label="Tutor 讲练区">
+        <div class="s1-tutor-head">
+          <div style="display:flex;align-items:center;gap:8px">
+            <h2 style="margin:0">Tutor 讲练</h2>
+          </div>
+          <div class="s1-start-actions" id="s1-start-bar">
+            <button type="button" class="s1-btn s1-btn-sm" id="s1-start-checkpoint-btn" title="从上次保存的进度继续本步学习">从上次进度继续</button>
+            <button type="button" class="s1-btn s1-btn-sm" id="s1-start-llm-btn" title="由导师结合本步材料开始讲解">开始讲解这一步</button>
+          </div>
+        </div>
 
       <div class="s1-turns" id="s1-turns"></div>
       <div class="s1-turn s1-turn-assistant s1-md-body" id="s1-stream-preview" hidden></div>
@@ -142,12 +161,13 @@
         <div class="s1-chat-foot">
           <span class="s1-muted s1-inline-status" id="s1-chat-stat" role="status"></span>
           <div style="display:flex;gap:8px">
-            <button type="button" class="s1-btn" id="s1-cancel-btn" hidden>取消</button>
+            <button type="button" class="s1-btn s1-btn-outline" id="s1-cancel-btn" hidden>取消</button>
             <button type="submit" class="s1-btn s1-btn-primary" id="s1-send-btn">提交</button>
           </div>
         </div>
       </form>
-    </section>
+      </section>
+    </div>
   </main>
 
   <script src="/studyone-shell.js"></script>

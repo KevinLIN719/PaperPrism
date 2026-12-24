@@ -105,8 +105,8 @@ function makeFakeDom() {
       ctx.StudyOneWorkspace.pdfUrl(`data/${expectedWs}/a.pdf`, ''),
       `/api/workspaces/${expectedWs}/pdf/sha-book-1`
     );
-    await ctx.fetch('/api/figure', { method: 'POST', body: '{}' });
-    assert.equal(fetchLog[1], `/api/workspaces/${expectedWs}/figure`);
+    await ctx.fetch('/api/discussion', { method: 'POST', body: '{}' });
+    assert.equal(fetchLog[1], `/api/workspaces/${expectedWs}/discussion`);
   }
 
   // 3. Test BookMode persistence & namespace isolation in books workspace

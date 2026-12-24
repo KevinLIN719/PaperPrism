@@ -1,51 +1,22 @@
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const vm = require('node:vm');
-const html = fs.readFileSync('web/reader.html', 'utf8');
-const controls = new Map();
-function $(selector) {
-  if (!controls.has(selector)) {
-    assert(html.includes('id="' + selector.slice(1) + '"'), selector);
-    controls.set(selector, {value:'', classList:{add(){},remove(){}}, focus(){this.focused=true;}});
-  }
-  return controls.get(selector);
-}
-const requests = [];
-const settings = {base:'local', model:'example', vision_model:'vision', zhihu_secret_source:'none'};
-const ctx = { $, state:{}, renderPresets(){}, escapeHtml:String,
-  async fetch(url, options) {
-    assert.equal(url, '/api/settings');
-    if (options) {
-      const data = JSON.parse(options.body);
-      requests.push(data);
-      if ('zhihu_access_secret' in data) settings.zhihu_secret_source = data.zhihu_access_secret ? 'settings' : 'none';
-    }
-    return {ok:true, json:async()=>settings};
-  }
-};
-vm.runInNewContext(html.slice(html.indexOf('function updateZhihuSettings('),html.indexOf('async function testSettings(')),ctx);
-(async()=>{
-  await ctx.openSettings(true);
-  assert($('#zhihu-settings').open && $('#zhihu-secret').focused);
-  assert($('#zhihu-remove-row').hidden);
-  $('#zhihu-secret').value = ' mock-value ';
-  await ctx.saveSettings();
-  assert.deepEqual(requests.pop(), {zhihu_access_secret:'mock-value'});
-  assert.equal($('#zhihu-secret').value, '');
-  assert.equal($('#zhihu-remove-row').hidden, false);
-  $('#setmodel').value = 'changed';
-  await ctx.saveSettings();
-  assert.deepEqual(requests.pop(), {model:'changed'});
-  $('#zhihu-remove').checked = true;
-  $('#zhihu-remove').onchange();
-  assert($('#zhihu-secret').disabled);
-  await ctx.saveSettings();
-  assert.deepEqual(requests.pop(), {zhihu_access_secret:''});
-  $('#provider').value = 'app';
-  await ctx.saveSettings();
-  assert.deepEqual(requests.pop(), {provider:'app'});
-  $('#zhihu-secret').value = 'discard';
-  ctx.closeSettings();
-  assert.equal($('#zhihu-secret').value, '');
-  console.log('PASS Zhihu settings, independent model fields and explicit removal');
-})().catch(error=>{console.error(error);process.exitCode=1;});
+/* Every reader settings entry opens the unified settings center. */
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const html=fs.readFileSync('web/reader.html','utf8');
+const start=html.indexOf('function openSettings('),end=html.indexOf('async function initDemo()',start);
+const button={},calls=[];
+const ctx={globalThis:null,$:()=>button,state:{},refreshStats(){ctx.refreshed=true;},StudyOneSettings:{open(options){calls.push(options);return Promise.resolve();}}};
+ctx.globalThis=ctx;
+vm.createContext(ctx);vm.runInContext(html.slice(start,end),ctx);
+ctx.openSettings(true);
+assert.equal(calls[0].focusZhihu,true);
+calls[0].onSaved({effective_text:{model:'exact-model'}});
+assert.equal(ctx.state.modelName,'exact-model');assert(ctx.refreshed);
+button.onclick();assert.equal(calls[1].focusZhihu,false);
+const handler=button.onclick;
+ctx.document={body:{dataset:{}},querySelector:()=>null,getElementById:id=>id==='setbtn'?button:null};
+ctx.location={pathname:'/literature',search:''};
+vm.runInContext(fs.readFileSync('web/studyone-workspace.js','utf8'),ctx);
+ctx.StudyOneWorkspace.mountWorkspaceChrome();
+assert.equal(button.onclick,handler); // Workspace chrome must preserve the reader's callback.
+assert(!html.includes('id="setmask"'));
+assert(!html.includes('async function saveSettings('));
+console.log('PASS reader settings and Zhihu entry use unified center and preserve model update');

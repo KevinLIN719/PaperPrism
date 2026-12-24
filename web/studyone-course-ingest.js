@@ -162,7 +162,11 @@
       pageStart: '',
       pageEnd: '',
       enablePassB: true,
+      moreOpen: false,
     };
+    let pathOpenByKind = { pdf: false, transcript: false, video: false };
+    let slotErrors = { pdf: '', transcript: '', video: '' };
+    let publishedResult = null;
     let pollTimer = null;
     let tickTimer = null;
     let pollErrorCount = 0;
@@ -298,11 +302,59 @@
       const startEl = body.querySelector?.('#s1-page-start');
       const endEl = body.querySelector?.('#s1-page-end');
       const passBEl = body.querySelector?.('#s1-enable-pass-b');
+      const moreEl = body.querySelector?.('#s1-ingest-more-options');
       if (titleEl) formDraft.title = titleEl.value;
       if (modeEl) formDraft.mode = modeEl.value;
       if (startEl) formDraft.pageStart = startEl.value;
       if (endEl) formDraft.pageEnd = endEl.value;
       if (passBEl) formDraft.enablePassB = Boolean(passBEl.checked);
+      if (moreEl && 'open' in moreEl) formDraft.moreOpen = Boolean(moreEl.open);
+    }
+
+    function computeCurrentIngestStep() {
+      if (draftFramework || publishedResult) return 4;
+      if (hasAnyActiveJob()) return 3;
+      const hasRequired = Boolean(selectedAssets.pdf)
+        && (formDraft.mode === 'slides_only' || Boolean(selectedAssets.transcript));
+      return hasRequired ? 2 : 1;
+    }
+
+    function renderStepsHeader() {
+      const stepsEl = modalEl?.querySelector?.('#s1-ingest-steps');
+      if (!stepsEl) return;
+      stepsEl.hidden = activeTab !== 'ingest';
+      if (activeTab !== 'ingest') return;
+      const cur = computeCurrentIngestStep();
+      const labels = [
+        [1, '选材料'],
+        [2, '确认'],
+        [3, '构建'],
+        [4, '发布'],
+      ];
+      stepsEl.innerHTML = labels.map(([n, text]) =>
+        `<span class="s1-ingest-step${n === cur ? ' is-current' : ''}"><span>${n}</span><span>${esc(text)}</span></span>`
+      ).join('');
+    }
+
+    function setSlotError(kind, msg) {
+      if (!kind) return;
+      slotErrors[kind] = msg || '';
+      const errEl = modalEl?.querySelector?.(`[data-slot-error="${kind}"]`);
+      if (errEl) {
+        errEl.textContent = slotErrors[kind];
+        errEl.hidden = !slotErrors[kind];
+      }
+    }
+
+    function clearAllSlotErrors() {
+      slotErrors = { pdf: '', transcript: '', video: '' };
+      for (const k of ['pdf', 'transcript', 'video']) {
+        const errEl = modalEl?.querySelector?.(`[data-slot-error="${k}"]`);
+        if (errEl) {
+          errEl.textContent = '';
+          errEl.hidden = true;
+        }
+      }
     }
 
     function ensureModal() {
@@ -322,6 +374,7 @@
             </div>
             <button type="button" class="s1-btn" data-close-ingest>关闭</button>
           </header>
+          <div class="s1-ingest-steps" id="s1-ingest-steps" aria-label="导入步骤"></div>
           <div class="s1-skill-dialog-body s1-ingest-body" id="s1-ingest-body"></div>
           <div class="s1-submodal-overlay" id="s1-new-track-modal" hidden>
             <div class="s1-submodal-box" role="dialog" aria-modal="true" aria-label="新建课程空间">
@@ -341,7 +394,7 @@
                 <div class="s1-status-bad" id="s1-new-track-err" style="font-size:12px"></div>
               </div>
               <div class="s1-submodal-foot">
-                <button type="button" class="s1-btn s1-btn-sm" data-close-new-track>取消</button>
+                <button type="button" class="s1-btn s1-btn-sm s1-btn-outline" data-close-new-track>取消</button>
                 <button type="button" class="s1-btn s1-btn-sm s1-btn-primary" id="s1-create-track-btn">创建</button>
               </div>
             </div>
@@ -580,10 +633,18 @@
 
     async function linkLocalAsset(kind, rawPath, opts = {}) {
       const clean = String(rawPath || '').trim();
-      if (!trackId) return setNote('请先新建或选择课程空间', 's1-status-bad');
-      if (!clean) return setNote('请输入文件路径', 's1-status-bad');
+      if (!trackId) {
+        const msg = '请先新建或选择课程空间后再选择文件';
+        setSlotError(kind, msg);
+        return setNote(msg, 's1-status-bad');
+      }
+      if (!clean) {
+        const msg = '请输入本机文件路径，或点击「选择文件」从授权目录选取';
+        setSlotError(kind, msg);
+        return setNote(msg, 's1-status-bad');
+      }
       captureFormFromDom();
-      setNote('绑定中…');
+      setNote('正在读取文件…');
       try {
         const asset = await apiJson(`/api/workspaces/code/tracks/${encodeURIComponent(trackId)}/assets/link`, {
           method: 'POST',
@@ -591,17 +652,25 @@
           body: JSON.stringify({ path: clean, kind }),
         });
         selectedAssets[kind] = asset.asset_id;
+        setSlotError(kind, '');
+        if (!formDraft.title && kind === 'pdf' && asset.display_name) {
+          formDraft.title = String(asset.display_name).replace(/\.[^.]+$/, '');
+        }
         rememberSlotDir(kind, parentDirOf(clean));
         if (!opts.skipReload) await loadTrackData(trackId);
         if (!opts.silent) {
           if (slotPicker.kind === kind) slotPicker.kind = null;
-          setNote(`已绑定 ${asset.display_name}`, 's1-status-ok');
+          setNote(`已选定 ${asset.display_name}`, 's1-status-ok');
           render();
         }
         return asset;
       } catch (err) {
         const needAuth = err.code === 'asset_root_required' || err.code === 'asset_root_revoked';
-        setNote('绑定失败：' + (err.message || err), 's1-status-bad', needAuth);
+        const actionable = needAuth
+          ? '这个文件夹没有授权。添加授权目录后再选择'
+          : `无法读取该文件（${err.message || err}）。请核对路径或改用「从电脑上传」`;
+        setSlotError(kind, actionable);
+        setNote(actionable, 's1-status-bad', needAuth);
         return null;
       }
     }
@@ -636,7 +705,11 @@
     }
 
     async function uploadAssetFile(kind, file) {
-      if (!trackId) return setNote('请先新建或选择课程空间', 's1-status-bad');
+      if (!trackId) {
+        const msg = '请先新建或选择课程空间后再上传文件';
+        setSlotError(kind, msg);
+        return setNote(msg, 's1-status-bad');
+      }
       if (!file) return null;
       captureFormFromDom();
       setNote(`上传中：${file.name}…`);
@@ -647,12 +720,18 @@
           body: file,
         });
         selectedAssets[kind] = asset.asset_id;
+        setSlotError(kind, '');
+        if (!formDraft.title && kind === 'pdf' && asset.display_name) {
+          formDraft.title = String(asset.display_name).replace(/\.[^.]+$/, '');
+        }
         await loadTrackData(trackId);
         setNote(`已上传 ${asset.display_name}`, 's1-status-ok');
         render();
         return asset;
       } catch (err) {
-        setNote('上传失败：' + (err.message || err), 's1-status-bad');
+        const msg = `上传失败（${err.message || err}）。请检查文件格式与大小后重试`;
+        setSlotError(kind, msg);
+        setNote(msg, 's1-status-bad');
         return null;
       }
     }
@@ -679,6 +758,7 @@
         throw new Error('请先新建或选择课程空间');
       }
       captureFormFromDom();
+      publishedResult = null;
       pollErrorCount = 0;
       let res;
       try {
@@ -804,13 +884,15 @@
       return res;
     }
 
-    async function retryIngest(lecId = currentLecId) {
+    async function retryIngest(lecId = currentLecId, opts = {}) {
       if (!trackId || !lecId) return null;
       const retryToken = `retry-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const body = { retry_token: retryToken };
+      if (opts.scope) body.scope = opts.scope;
       const res = await apiJson(`/api/workspaces/code/tracks/${encodeURIComponent(trackId)}/lectures/${encodeURIComponent(lecId)}/retry`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ retry_token: retryToken }),
+        body: JSON.stringify(body),
       });
       currentLecId = lecId;
       trackedStatuses.set(lecId, res);
@@ -818,6 +900,7 @@
       if (draftLecId === lecId) {
         setDraftFramework('', null);
       }
+      publishedResult = null;
       pollErrorCount = 0;
       syncStageTimer(res);
       setNote('');
@@ -830,23 +913,39 @@
       const targetLecId = draftLecId || currentLecId;
       if (!trackId || !targetLecId || !draftFramework) return null;
       const keepSet = new Set(selectedNodeIds);
+      const allDraftIds = new Set((draftFramework.nodes || []).map(n => n.node_id));
       const nodes = (draftFramework.nodes || []).filter(n => keepSet.has(n.node_id));
       if (!nodes.length) throw new Error('请至少保留一个知识点');
-      const edges = (draftFramework.edges || []).filter(e => keepSet.has(e.from) && keepSet.has(e.to));
+      // Keep both intra-lecture edges (both in keepSet) and cross-lecture prerequisite edges (from existing published node -> kept node).
+      const edges = (draftFramework.edges || []).filter(e =>
+        keepSet.has(e.to) && (keepSet.has(e.from) || !allDraftIds.has(e.from))
+      );
+      const rec = draftFramework.stage_recommendation || {};
+      const finalStageId = String(rec.stage_id || draftFramework.recommended_stage_id || stageId || 'stage-1').trim() || 'stage-1';
+      const bodyPayload = {
+        expected_draft_version: draftFramework.draft_version,
+        stage_id: finalStageId,
+        nodes,
+        edges,
+      };
+      if (rec.stage_title || draftFramework.recommended_stage_title) {
+        bodyPayload.stage_title = rec.stage_title || draftFramework.recommended_stage_title;
+      }
+      if (rec.stage_reason || draftFramework.stage_reason) {
+        bodyPayload.stage_reason = rec.stage_reason || draftFramework.stage_reason;
+      }
       const res = await apiJson(`/api/workspaces/code/tracks/${encodeURIComponent(trackId)}/lectures/${encodeURIComponent(targetLecId)}/confirm-framework`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          expected_draft_version: draftFramework.draft_version,
-          stage_id: String(stageId || 'stage-1').trim() || 'stage-1',
-          nodes,
-          edges,
-        }),
+        body: JSON.stringify(bodyPayload),
       });
       trackedStatuses.delete(targetLecId);
       setDraftFramework('', null);
+      publishedResult = { trackId, lecId: targetLecId, res };
+      draftKey = `published:${targetLecId}`;
+      await loadTrackData(trackId);
       await callbacks.onPublished?.(trackId, targetLecId, res);
-      close();
+      renderProgressOnly(true);
       return res;
     }
 
@@ -884,7 +983,7 @@
                         <small class="s1-muted">${esc(parts.join(' · '))}</small>
                         ${item.match_source === 'auto' ? '<span class="s1-src-badge">自动匹配</span>' : ''}
                       </div>
-                      <button type="button" class="s1-btn s1-btn-sm s1-btn-primary" data-quick-lec="${idx}">一键填入</button>
+                      <button type="button" class="s1-btn s1-btn-sm s1-btn-outline" data-quick-lec="${idx}">一键填入</button>
                     </div>
                   `;
                 }).join('')}
@@ -905,7 +1004,7 @@
             </div>
             <div style="display:flex;gap:6px;align-items:center">
               ${quickBox.open ? '<button type="button" class="s1-btn s1-btn-sm" id="s1-quick-import-refresh">刷新</button>' : ''}
-              <button type="button" class="s1-btn s1-btn-sm ${quickBox.open ? '' : 's1-btn-primary'}" id="s1-quick-import-toggle">
+              <button type="button" class="s1-btn s1-btn-sm" id="s1-quick-import-toggle">
                 ${quickBox.open ? '收起' : '展开'}
               </button>
             </div>
@@ -1036,7 +1135,7 @@
     function renderSlotPicker(kind) {
       const toggleBtn = modalEl?.querySelector?.(`[data-asset-browse="${kind}"]`);
       if (toggleBtn) {
-        toggleBtn.textContent = slotPicker.kind === kind ? '收起目录' : '选取文件';
+        toggleBtn.textContent = slotPicker.kind === kind ? '收起目录' : '选择文件';
       }
       const container = modalEl?.querySelector?.(`[data-slot-picker="${kind}"]`);
       if (!container) return;
@@ -1046,26 +1145,37 @@
 
     function renderAssetSlot(kind, label, required) {
       const list = assets.filter(a => a.kind === kind);
+      const pickedAsset = list.find(a => a.asset_id === selectedAssets[kind]) || null;
       const options = [`<option value="">未选择</option>`].concat(
         list.map(a => `<option value="${esc(a.asset_id)}"${selectedAssets[kind] === a.asset_id ? ' selected' : ''}>${esc(a.display_name)}</option>`)
       ).join('');
       const pickerOpen = slotPicker.kind === kind;
+      const pathOpen = Boolean(pathOpenByKind[kind]);
+      const errText = slotErrors[kind] || '';
+      const existingSelectHtml = list.length
+        ? `<label class="s1-asset-existing"><span class="s1-muted">已导入的文件</span><select data-asset-pick="${kind}">${options}</select></label>`
+        : `<select data-asset-pick="${kind}" hidden><option value="">未选择</option></select>`;
       return `
         <div class="s1-asset-slot" data-slot="${kind}">
           <div class="s1-asset-slot-head">
-            <strong>${esc(label)}${required ? ' *' : ''}</strong>
+            <div>
+              <strong>${esc(label)}${required ? ' *' : ''}</strong>
+              ${pickedAsset ? `<span class="s1-asset-picked-name">已选：${esc(pickedAsset.display_name)}</span>` : ''}
+            </div>
             <div class="s1-asset-slot-head-actions">
-              <select data-asset-pick="${kind}">${options}</select>
-              <button type="button" class="s1-btn s1-btn-sm" data-asset-browse="${kind}">${pickerOpen ? '收起目录' : '选取文件'}</button>
-              <label class="s1-btn s1-btn-sm s1-upload-lbl">
-                上传<input type="file" data-asset-file="${kind}" hidden>
+              ${existingSelectHtml}
+              <button type="button" class="s1-btn s1-btn-sm s1-btn-outline" data-asset-browse="${kind}">${pickerOpen ? '收起目录' : '选择文件'}</button>
+              <label class="s1-text-link s1-upload-lbl">
+                从电脑上传<input type="file" data-asset-file="${kind}" hidden>
               </label>
+              <button type="button" class="s1-text-link" data-toggle-path="${kind}">粘贴路径</button>
             </div>
           </div>
-          <div class="s1-asset-slot-row">
-            <input type="text" data-asset-path="${kind}" placeholder="本机路径">
-            <button type="button" class="s1-btn s1-btn-sm" data-asset-link="${kind}">绑定</button>
+          <div class="s1-asset-slot-row" data-path-row="${kind}"${pathOpen ? '' : ' hidden'}>
+            <input type="text" data-asset-path="${kind}" placeholder="粘贴本机文件路径">
+            <button type="button" class="s1-btn s1-btn-sm s1-btn-outline" data-asset-link="${kind}">使用这个路径</button>
           </div>
+          <div class="s1-status-bad s1-slot-error" data-slot-error="${kind}"${errText ? '' : ' hidden'}>${esc(errText)}</div>
           <div data-slot-picker="${kind}">${renderSlotPickerMarkup(kind)}</div>
         </div>
       `;
@@ -1123,7 +1233,7 @@
             <div style="display:flex;gap:6px;align-items:center">
               ${st.status === 'running' ? `<span class="s1-stage-timer" id="s1-stage-elapsed" data-stage-elapsed="${esc(lid)}">${esc(formatDuration(info.elapsedSec))}</span>` : ''}
               ${isCancelling ? '<button type="button" class="s1-btn s1-btn-sm" disabled>取消中…</button>' : ''}
-              ${(active && !isCancelling) ? `<button type="button" class="s1-btn s1-btn-sm" data-prog-cancel="${esc(lid)}">取消</button>` : ''}
+              ${(active && !isCancelling) ? `<button type="button" class="s1-btn s1-btn-sm s1-btn-outline" data-prog-cancel="${esc(lid)}">取消</button>` : ''}
               ${canRetry ? `<button type="button" class="s1-btn s1-btn-sm s1-btn-primary" data-prog-retry="${esc(lid)}">断点重试</button>` : ''}
             </div>
           </div>
@@ -1132,6 +1242,7 @@
             <span>${info.pct}%</span>
           </div>
           <div class="s1-prog-bar"><div class="s1-prog-bar-fill" style="width:${info.pct}%"></div></div>
+          ${active ? '<p class="s1-muted" style="margin:6px 0 0;font-size:12.5px">可以关闭窗口，构建会在后台继续，进度见顶栏「任务」</p>' : ''}
           ${hasMismatch ? `<div class="s1-muted" style="font-size:12px">${esc(notes.join('；'))}</div>` : ''}
           ${errorBox}
         </div>
@@ -1148,26 +1259,60 @@
     }
 
     function renderDraftPreview() {
+      if (publishedResult && !draftFramework) {
+        return `
+          <div class="s1-publish-done">
+            <strong>已发布到技能树</strong>
+            <button type="button" class="s1-btn s1-btn-primary" id="s1-ingest-start-learning">开始学习</button>
+          </div>
+        `;
+      }
       if (!draftFramework) return '';
       const nodes = Array.isArray(draftFramework.nodes) ? draftFramework.nodes : [];
+      const edges = Array.isArray(draftFramework.edges) ? draftFramework.edges : [];
       const selectedCount = nodes.filter(n => selectedDraftNodeIds.has(n.node_id)).length;
+      const rec = draftFramework.stage_recommendation || {};
+      const stageId = rec.stage_id || draftFramework.recommended_stage_id || publishStageId || 'stage-1';
+      const stageTitle = rec.stage_title || draftFramework.recommended_stage_title || stageId;
+      const stageReason = rec.stage_reason || draftFramework.stage_reason || '';
+      const prereqLinks = Array.isArray(rec.prereq_links) ? rec.prereq_links : [];
+      const nodeTitleById = new Map(nodes.map(n => [n.node_id, n.title]));
+      for (const link of prereqLinks) {
+        if (link.from_id && link.from_title) nodeTitleById.set(link.from_id, `${link.from_title}（已有）`);
+      }
+      const prereqsByNode = new Map();
+      for (const e of edges) {
+        const label = nodeTitleById.get(e.from);
+        if (!label) continue;
+        if (!prereqsByNode.has(e.to)) prereqsByNode.set(e.to, []);
+        prereqsByNode.get(e.to).push(label);
+      }
+      const draftTitle = draftFramework.title ? `「${draftFramework.title}」` : '';
       return `
         <div class="s1-draft-preview">
           <div class="s1-draft-head">
-            <strong>知识框架预览（已选 <span id="s1-draft-selected-count">${selectedCount}</span> / ${nodes.length} 个知识点）</strong>
-            <label style="display:flex;align-items:center;gap:6px;font-size:12px">
-              所属阶段：<input type="text" id="s1-publish-stage" value="${esc(publishStageId)}" style="width:110px;padding:3px 6px">
-            </label>
+            <strong>${esc(draftTitle)}知识框架预览（已选 <span id="s1-draft-selected-count">${selectedCount}</span> / ${nodes.length} 个知识点）</strong>
+            <input type="hidden" id="s1-publish-stage" value="${esc(stageId)}">
+          </div>
+          <div class="s1-draft-stage-box">
+            <div class="s1-draft-stage-head">
+              <span class="s1-muted">AI 判定阶段：</span>
+              <strong>${esc(stageTitle)}</strong>
+            </div>
+            ${stageReason ? `<div class="s1-muted">${esc(stageReason)}</div>` : ''}
+            ${prereqLinks.length ? `<div class="s1-muted">衔接已有前置：${esc(prereqLinks.map(l => `${l.from_title} → ${l.to_title}`).join('；'))}</div>` : ''}
           </div>
           <div class="s1-draft-nodes">
             ${nodes.map(n => {
               const span = Array.isArray(n.video_span) ? `${Math.round(n.video_span[0])}s–${Math.round(n.video_span[1])}s` : '';
               const isChecked = selectedDraftNodeIds.has(n.node_id);
+              const pres = prereqsByNode.get(n.node_id) || [];
               return `<label class="s1-draft-node">
                 <input type="checkbox" data-pub-node="${esc(n.node_id)}"${isChecked ? ' checked' : ''}>
                 <div>
                   <strong>${esc(n.title)}</strong> <small class="s1-muted">${(n.steps || []).length} 步 · ${(n.exercises || []).length} 题${span ? ` · ${esc(span)}` : ''}</small>
                   <div class="s1-muted">${esc(n.summary || '')}</div>
+                  ${pres.length ? `<div class="s1-draft-prereq-line">前置：${esc(pres.join('、'))}</div>` : ''}
                 </div>
               </label>`;
             }).join('')}
@@ -1218,11 +1363,25 @@
           setNote('发布失败：' + (err.message || err), 's1-status-bad');
         }
       });
+      container.querySelector?.('#s1-ingest-start-learning')?.addEventListener('click', async () => {
+        const info = publishedResult;
+        close();
+        if (info) {
+          await callbacks.onStartLearning?.(info.trackId, info.lecId, info.res);
+        }
+      });
     }
 
     function renderProgressOnly(forceDraft = false) {
       const root = modalEl;
       if (!root || activeTab !== 'ingest') return;
+      renderStepsHeader();
+      const startBtn = root.querySelector?.('#s1-ingest-start-btn');
+      if (startBtn) {
+        const inStep4 = Boolean(draftFramework || publishedResult);
+        startBtn.classList?.toggle?.('s1-btn-primary', !inStep4);
+        startBtn.classList?.toggle?.('s1-btn-outline', inStep4);
+      }
       const progSlot = root.querySelector?.('#s1-ingest-progress-slot');
       const draftSlot = root.querySelector?.('#s1-draft-preview-slot');
       if (!progSlot && !draftSlot) {
@@ -1246,6 +1405,7 @@
       root.querySelectorAll?.('[data-ingest-tab]').forEach(btn => {
         btn.classList.toggle('is-active', btn.dataset.ingestTab === activeTab);
       });
+      renderStepsHeader();
       const body = root.querySelector?.('#s1-ingest-body');
       if (!body) return;
 
@@ -1255,19 +1415,36 @@
       ).join('');
 
       if (activeTab === 'manage') {
+        const statusText = l => {
+          const isPublished = Boolean(l.published_version);
+          const hasNewerDraft = l.status === 'draft_ready' && l.draft_version
+            && (!isPublished || (l.published_draft_version && l.draft_version !== l.published_draft_version));
+          if (isPublished && !hasNewerDraft) return '已发布';
+          if (l.status === 'draft_ready') return isPublished ? '有新草稿待发布' : '待发布';
+          const map = { running: '构建中', queued: '排队中', cancelling: '取消中', failed: '失败', cancelled: '已取消', interrupted: '已中断' };
+          return map[l.status] || l.status;
+        };
         const lecRows = lectures.length
-          ? lectures.map(l => `
+          ? lectures.map(l => {
+            const isPublished = Boolean(l.published_version);
+            const hasNewerDraft = l.status === 'draft_ready' && l.draft_version
+              && (!isPublished || (l.published_draft_version && l.draft_version !== l.published_draft_version));
+            const canRetry = ['failed', 'cancelled', 'interrupted'].includes(l.status);
+            const canRegenEx = (isPublished || l.status === 'draft_ready') && !['queued', 'running', 'cancelling'].includes(l.status);
+            return `
             <div class="s1-manage-row">
               <div>
                 <strong>${esc(l.title || l.lec_id)}</strong>
-                <small class="s1-muted"> · ${esc(l.status)}${l.published_version ? ' · 已发布' : ''}</small>
+                <small class="s1-muted"> · ${esc(statusText(l))}</small>
               </div>
               <div style="display:flex;gap:6px">
-                ${l.status === 'draft_ready' ? `<button type="button" class="s1-btn s1-btn-sm s1-btn-primary" data-m-preview="${esc(l.lec_id)}">预览并发布</button>` : ''}
-                <button type="button" class="s1-btn s1-btn-sm" data-m-status="${esc(l.lec_id)}">进度</button>
-                ${['failed', 'cancelled', 'interrupted'].includes(l.status) ? `<button type="button" class="s1-btn s1-btn-sm" data-m-retry="${esc(l.lec_id)}">重试</button>` : ''}
+                ${isPublished ? `<button type="button" class="s1-btn s1-btn-sm ${hasNewerDraft ? 's1-btn-outline' : 's1-btn-primary'}" data-m-learn="${esc(l.lec_id)}">开始学习</button>` : ''}
+                ${hasNewerDraft ? `<button type="button" class="s1-btn s1-btn-sm s1-btn-primary" data-m-preview="${esc(l.lec_id)}">预览并发布</button>` : ''}
+                ${canRegenEx ? `<button type="button" class="s1-btn s1-btn-sm s1-btn-outline" data-m-regen-ex="${esc(l.lec_id)}">重出练习</button>` : ''}
+                ${canRetry ? `<button type="button" class="s1-btn s1-btn-sm s1-btn-outline" data-m-retry="${esc(l.lec_id)}">断点重试</button>` : ''}
               </div>
-            </div>`).join('')
+            </div>`;
+          }).join('')
           : '<p class="s1-muted">暂无已导入讲次</p>';
 
         const assetRows = assets.length
@@ -1289,28 +1466,42 @@
           <div class="s1-manage-list">${lecRows}</div>
           <h4 style="margin-top:14px">已登记资产</h4>
           <div class="s1-manage-list">${assetRows}</div>
-          <p class="${esc(statusCls)}" id="s1-ingest-note" role="status">${esc(statusMsg)}</p>
+          <p class="${esc(statusCls)}" id="s1-ingest-note" role="status" aria-live="polite">${esc(statusMsg)}</p>
         `;
         body.querySelector?.('#s1-manage-track')?.addEventListener('change', async e => {
           await loadTrackData(e.target.value);
           render();
         });
-        body.querySelectorAll?.('[data-m-preview]').forEach(btn => {
+        body.querySelectorAll?.('[data-m-learn]').forEach(btn => {
           btn.addEventListener('click', async () => {
-            currentLecId = btn.dataset.mPreview;
-            draftLecId = btn.dataset.mPreview;
-            activeTab = 'ingest';
-            render();
-            await pollOnce();
+            const lid = btn.dataset.mLearn;
+            close();
+            await callbacks.onStartLearning?.(trackId, lid);
           });
         });
-        body.querySelectorAll?.('[data-m-status]').forEach(btn => {
+        body.querySelectorAll?.('[data-m-preview]').forEach(btn => {
           btn.addEventListener('click', async () => {
-            currentLecId = btn.dataset.mStatus;
+            const lid = btn.dataset.mPreview;
+            try {
+              publishedResult = null;
+              setDraftFramework('', null);
+              renderedDraftKey = '';
+              currentLecId = lid;
+              const fw = await apiJson(`/api/workspaces/code/tracks/${encodeURIComponent(trackId)}/lectures/${encodeURIComponent(lid)}/framework?draft`);
+              setDraftFramework(lid, fw);
+              activeTab = 'ingest';
+              render();
+              modalEl?.querySelector?.('#s1-draft-preview-slot')?.scrollIntoView?.({ behavior: 'auto', block: 'start' });
+            } catch (err) {
+              setNote('加载草稿失败：' + (err.message || err), 's1-status-bad');
+            }
+          });
+        });
+        body.querySelectorAll?.('[data-m-regen-ex]').forEach(btn => {
+          btn.addEventListener('click', async () => {
             activeTab = 'ingest';
             render();
-            await pollOnce();
-            schedulePoll(1000);
+            await retryIngest(btn.dataset.mRegenEx, { scope: 'exercises' });
           });
         });
         body.querySelectorAll?.('[data-m-retry]').forEach(btn => {
@@ -1342,6 +1533,7 @@
         ? `<select id="s1-ingest-track">${trackOpts}<option value="__create__">＋ 新建课程空间…</option></select>`
         : '<button type="button" class="s1-select-like-btn" id="s1-open-new-track">＋ 新建课程空间</button>';
 
+      const inStep4 = Boolean(draftFramework || publishedResult);
       body.innerHTML = `
         <div class="s1-ingest-section">
           <div class="s1-ingest-grid-2">
@@ -1354,27 +1546,30 @@
               <select id="s1-ingest-mode">
                 <option value="transcript_slides"${formDraft.mode === 'transcript_slides' ? ' selected' : ''}>逐字稿 + 课件 + 录像</option>
                 <option value="slides_only"${formDraft.mode === 'slides_only' ? ' selected' : ''}>纯课件 PDF</option>
-                <option value="video_slides" disabled>本地视频转录（敬请期待）</option>
               </select>
             </label>
-            <label class="s1-field-col">
+            <label class="s1-field-col" style="grid-column: 1 / -1">
               <span>讲次标题</span>
               <input type="text" id="s1-ingest-title" value="${esc(formDraft.title)}">
             </label>
-            <div class="s1-field-col">
-              <span>课件页码</span>
-              <div class="s1-ingest-options-row">
-                <div class="s1-page-range-field">
-                  <input type="number" id="s1-page-start" min="1" placeholder="起始" value="${esc(formDraft.pageStart)}">
-                  <span class="s1-range-sep">–</span>
-                  <input type="number" id="s1-page-end" min="1" placeholder="结束" value="${esc(formDraft.pageEnd)}">
+            <details class="s1-more-options" id="s1-ingest-more-options"${formDraft.moreOpen ? ' open' : ''}>
+              <summary>更多选项</summary>
+              <div class="s1-more-options-body">
+                <div class="s1-ingest-options-row">
+                  <div class="s1-page-range-field">
+                    <span>课件页码</span>
+                    <input type="number" id="s1-page-start" min="1" placeholder="起始" value="${esc(formDraft.pageStart)}">
+                    <span class="s1-range-sep">–</span>
+                    <input type="number" id="s1-page-end" min="1" placeholder="结束" value="${esc(formDraft.pageEnd)}">
+                  </div>
+                  <label class="s1-check-inline">
+                    <input type="checkbox" id="s1-enable-pass-b"${formDraft.enablePassB ? ' checked' : ''}>
+                    <span>用关键帧核对课件</span>
+                  </label>
                 </div>
-                <label class="s1-check-inline">
-                  <input type="checkbox" id="s1-enable-pass-b"${formDraft.enablePassB ? ' checked' : ''}>
-                  <span>关键帧视觉补核</span>
-                </label>
+                <p class="s1-muted s1-passb-hint">构建更慢，但能纠正课件和讲解对不上的地方</p>
               </div>
-            </div>
+            </details>
           </div>
         </div>
 
@@ -1387,9 +1582,9 @@
         </div>
 
         <div class="s1-ingest-actions">
-          <button type="button" class="s1-btn s1-btn-primary" id="s1-ingest-start-btn">开始构建知识框架</button>
-          <span class="${esc(statusCls)}" id="s1-ingest-note" role="status">${esc(statusMsg)}</span>
-          <button type="button" class="s1-btn s1-btn-sm" id="s1-ingest-open-auth" ${showAuthButton ? '' : 'hidden'}>前往设置授权目录</button>
+          <button type="button" class="s1-btn ${inStep4 ? 's1-btn-outline' : 's1-btn-primary'}" id="s1-ingest-start-btn">开始构建</button>
+          <span class="${esc(statusCls)}" id="s1-ingest-note" role="status" aria-live="polite">${esc(statusMsg)}</span>
+          <button type="button" class="s1-btn s1-btn-sm s1-btn-outline" id="s1-ingest-open-auth" ${showAuthButton ? '' : 'hidden'}>添加授权目录</button>
         </div>
 
         <div id="s1-ingest-progress-slot">${renderProgressBlock()}</div>
@@ -1418,6 +1613,8 @@
         }
         captureFormFromDom();
         selectedAssets = { pdf: '', transcript: '', video: '' };
+        clearAllSlotErrors();
+        publishedResult = null;
         currentLecId = '';
         currentStatus = null;
         trackedStatuses.clear();
@@ -1446,6 +1643,18 @@
         const slidesOnly = e.target.value === 'slides_only';
         body.querySelector?.('[data-slot="transcript"]')?.setAttribute('style', slidesOnly ? 'display:none' : '');
         body.querySelector?.('[data-slot="video"]')?.setAttribute('style', slidesOnly ? 'display:none' : '');
+        renderStepsHeader();
+      });
+      body.querySelectorAll?.('[data-toggle-path]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const kind = btn.dataset.togglePath;
+          pathOpenByKind[kind] = !pathOpenByKind[kind];
+          const row = body.querySelector?.(`[data-path-row="${kind}"]`);
+          if (row) row.hidden = !pathOpenByKind[kind];
+          if (pathOpenByKind[kind]) {
+            body.querySelector?.(`[data-asset-path="${kind}"]`)?.focus?.();
+          }
+        });
       });
       body.querySelectorAll?.('[data-asset-browse]').forEach(btn => {
         btn.addEventListener('click', () => {
@@ -1460,7 +1669,12 @@
         });
       });
       body.querySelectorAll?.('[data-asset-pick]').forEach(sel => {
-        sel.addEventListener('change', () => { selectedAssets[sel.dataset.assetPick] = sel.value; });
+        sel.addEventListener('change', () => {
+          const kind = sel.dataset.assetPick;
+          selectedAssets[kind] = sel.value;
+          if (sel.value) setSlotError(kind, '');
+          renderStepsHeader();
+        });
       });
       body.querySelectorAll?.('[data-asset-link]').forEach(btn => {
         btn.addEventListener('click', () => {
@@ -1508,9 +1722,15 @@
             }
           }
         }
-        if (!selectedAssets.pdf) return setNote('请选择课件 PDF', 's1-status-bad');
+        if (!selectedAssets.pdf) {
+          const msg = '尚未选择课件 PDF。请点击「选择文件」或「从电脑上传」后再构建';
+          setSlotError('pdf', msg);
+          return setNote(msg, 's1-status-bad');
+        }
         if (mode === 'transcript_slides' && !selectedAssets.transcript) {
-          return setNote('请选择逐字稿', 's1-status-bad');
+          const msg = '尚未选择逐字稿。请选择逐字稿文件，或将导入模式切换为「纯课件 PDF」';
+          setSlotError('transcript', msg);
+          return setNote(msg, 's1-status-bad');
         }
         const payload = {
           mode,
@@ -1538,6 +1758,9 @@
       statusMsg = '';
       showAuthButton = false;
       newTrackOpen = false;
+      publishedResult = null;
+      pathOpenByKind = { pdf: false, transcript: false, video: false };
+      slotErrors = { pdf: '', transcript: '', video: '' };
       closeNewTrackModal();
       quickBox.open = true;
       quickBox.error = '';

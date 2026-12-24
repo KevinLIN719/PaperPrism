@@ -10,11 +10,10 @@
     '/api/parse': 'parse',
     '/api/jump1': 'jump1',
     '/api/annotate': 'annotate',
-    '/api/ask': 'ask',
+    '/api/discussion': 'discussion',
     '/api/ask-check': 'ask-check',
     '/api/claim-check': 'claim-check',
     '/api/explain': 'explain',
-    '/api/figure': 'figure',
     '/api/figure-catalogue': 'figure-catalogue',
     '/api/table-read': 'table-read',
     '/api/table-region': 'table-region',
@@ -191,7 +190,7 @@
     }
 
     const setBtn = doc.getElementById('setbtn');
-    if (setBtn && global.StudyOneSettings?.open) {
+    if (setBtn && global.StudyOneSettings?.open && !setBtn.onclick) {
       setBtn.onclick = () => global.StudyOneSettings.open({
         onSaved: info => {
           if (global.state && info) {

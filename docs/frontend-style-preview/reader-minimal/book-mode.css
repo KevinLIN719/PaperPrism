@@ -46,9 +46,10 @@
   display: grid;
   gap: 10px;
   justify-items: start;
-  padding: 13px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  padding: 12px 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
 }
 
 .book-excerpt {
@@ -107,11 +108,11 @@
   gap: 8px;
   width: 100%;
   min-width: 0;
-  padding: 8px;
+  padding: 8px 6px;
   border: 0 !important;
-  border-radius: 5px;
+  border-radius: 0;
   background: transparent !important;
-  color: var(--muted) !important;
+  color: var(--ink) !important;
   text-align: start;
   white-space: normal;
 }

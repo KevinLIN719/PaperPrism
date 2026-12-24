@@ -167,6 +167,12 @@ function makeFakeDom() {
         };
       }
       if (url.startsWith('/api/settings/subscription/status')) {
+        if (url.includes('provider=agy')) {
+          return {
+            ok: true, status: 200,
+            json: async () => ({ available: true, version: '1.6.3', supports_vision: true, models: [{ id: 'gemini-4-neon-medium', displayName: 'Gemini Neon (Medium)' }] }),
+          };
+        }
         return {
           ok: true, status: 200,
           json: async () => ({ available: true, version: 'codex-cli 0.175.0', chatgpt: true, app_server: true, models: [{ id: 'gpt-5.4' }] }),
@@ -280,9 +286,40 @@ function makeFakeDom() {
   assert.equal(visionTest.ok, true);
   assert.equal(visionTest.reply, 'B');
 
+  // Auto-save dirty form before running connection test
+  const beforeAutoSaveIdx = calls.length;
+  doc.getElementById('s1-vision-provider').value = 'agy';
+  const autoSaveVisionTest = await ctx.StudyOneSettings.testChannel('vision');
+  assert.equal(autoSaveVisionTest.ok, true);
+  const autoSaveCalls = calls.slice(beforeAutoSaveIdx);
+  const saveIdx = autoSaveCalls.findIndex(c => c.url === '/api/settings' && c.opts?.method === 'POST');
+  const testIdx = autoSaveCalls.findIndex(c => c.url === '/api/settings/test' && c.opts?.method === 'POST');
+  assert(saveIdx >= 0 && testIdx > saveIdx, 'testChannel must auto-save dirty changes before /api/settings/test');
+  assert.equal(JSON.parse(autoSaveCalls[saveIdx].opts.body).vision_provider, 'agy');
+
   const diag = await ctx.StudyOneSettings.runDiagnostics(true);
   assert.equal(diag.app_server, true);
   assert(doc.getElementById('s1-codex-models').innerHTML.includes('gpt-5.4'));
+
+  // Antigravity CLI (agy) subscription diagnostics & channel label
+  assert(ctx.StudyOneSettings.CHANNEL_LABELS.agy.includes('Antigravity'));
+  assert.equal(ctx.StudyOneSettings.effectiveVisionKind('agy', 'inherit'), 'agy');
+  const agyDiag = await ctx.StudyOneSettings.runDiagnostics(true, 'agy');
+  assert.equal(agyDiag.available, true);
+  assert.equal(agyDiag.supports_vision, true);
+  assert(doc.getElementById('s1-codex-models').innerHTML.includes('gemini-4-neon-medium'));
+  const grouped = ctx.StudyOneSettings.groupAgyModels([
+    { id: 'gemini-4-neon-high', displayName: 'Gemini Neon (High)' },
+    { id: 'gemini-4-neon-low', displayName: 'Gemini Neon (Low)' },
+    { id: 'gemini-4-neon-medium', displayName: 'Gemini Neon (Medium)' },
+    { id: 'gemini-pro-orchestrator-neon', displayName: 'Orchestrator (Neon)' },
+  ]);
+  assert.equal(grouped.length, 2);
+  assert.equal(grouped[0].family, 'gemini-4-neon');
+  assert.equal(grouped[0].label, 'Gemini Neon');
+  assert.equal(grouped[0].efforts.map(e => e.effort).join(','), 'low,medium,high');
+  assert.equal(grouped[1].family, 'gemini-pro-orchestrator-neon');
+  assert.equal(grouped[1].efforts.length, 0);
 
   // Extras theme dropdown remains interactive inside data-pane="extras"
   const settingsSrc = fs.readFileSync('web/settings-center.js', 'utf8');

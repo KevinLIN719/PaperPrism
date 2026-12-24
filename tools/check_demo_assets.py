@@ -46,6 +46,11 @@ def main():
             data = json.loads((base/(entry['id']+'.json')).read_text(encoding='utf-8'))
             if any(key in data for key in ('notes','bookmarks','settings','key','asks')):
                 raise SystemExit('Personal data key in static cache: '+entry['id'])
+            if data.get('version') != 2 or any(key in data for key in ('ask', 'figure')):
+                raise SystemExit('Legacy demo payload: ' + entry['id'])
+            messages = data['discussion']['messages']
+            if len(messages) != 3 or not any(message.get('images') for message in messages):
+                raise SystemExit('Missing v2 multimodal conversation: ' + entry['id'])
             sample = ROOT/'demo_papers'/data['file']
             bundled = base/data['file']
             if not sample.is_file() or hashlib.sha256(sample.read_bytes()).digest()!=hashlib.sha256(bundled.read_bytes()).digest():

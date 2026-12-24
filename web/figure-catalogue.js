@@ -97,6 +97,7 @@ function resetFigureCatalogue(){
 }
 function chooseCatalogueRegion(item,region){
   if (readingByRegion()) return;
+  if (typeof globalThis.discussFigureRegion === 'function') return globalThis.discussFigureRegion(region,item.label);
   clearFigure();
   figureSelection={...region,context:{...collectFigureContext(state.paras,region,state.sizes,item),item_id:item.id}};
   $('#figure-preview').hidden=true;$('#figure-preview').removeAttribute('src');$('#figure-result').replaceChildren();

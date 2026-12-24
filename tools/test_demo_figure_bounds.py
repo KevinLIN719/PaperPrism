@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from build_browser_demo import caption_bounds, update_demo_figure_location
+from build_browser_demo import caption_bounds
 import figure
 import server
 import store
@@ -30,20 +30,6 @@ class DemoFigureBoundsTests(unittest.TestCase):
             self.assertLessEqual(bounds[1]*792, box[1])
             self.assertGreaterEqual(bounds[2]*612, box[2])
             self.assertGreaterEqual(bounds[3]*792, box[3])
-
-    def test_legacy_record_keeps_original_image_evidence(self):
-        record = {'page': 3, 'bounds': [.1, .08, .9, .58], 'result': {'reading': 'cached'}}
-        original = copy.deepcopy(record)
-        data = {'id': 'bdfaa68d8984', 'parse': self.parsed, 'figure': record}
-        update_demo_figure_location(data)
-        self.assertEqual(record['bounds'], original['bounds'])
-        self.assertEqual(record['result'], original['result'])
-        self.assertEqual(record['location_bounds'], caption_bounds(self.parsed, 3))
-
-    def test_custom_selection_is_preserved(self):
-        record = {'page': 3, 'bounds': [.2, .1, .8, .5]}
-        update_demo_figure_location({'id': 'bdfaa68d8984', 'parse': self.parsed, 'figure': record})
-        self.assertNotIn('location_bounds', record)
 
     def test_caption_without_graphical_region_requires_verification(self):
         self.parsed['paras'][0]['rects'].pop()

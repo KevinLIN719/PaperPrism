@@ -346,7 +346,9 @@
     el.dataset.voiceBound = '1';
     const slot = doc.createElement('div');
     slot.className = 's1-voice-inline-bar';
-    el.parentNode?.insertBefore(slot, el);
+    if (selector === '#askq' && doc.querySelector('#askrow')) {
+      doc.querySelector('#askrow').prepend(slot);
+    } else el.parentNode?.insertBefore(slot, el);
     attach({ slot, target: el, getHotwords: readerHotwords, compact });
   }
 

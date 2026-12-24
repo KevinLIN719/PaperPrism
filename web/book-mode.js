@@ -231,10 +231,11 @@ const BookMode = (() => {
     const stored = persisted && typeof persisted === 'object' ? persisted : read(key);
     const scanned = Boolean(parse.ocr_book || parse.reading_mode === 'scan');
     const forceBook = Boolean(ws?.isBooks?.());
+    const forceLiterature = Boolean(ws && ws.workspace === 'literature');
     session = {
       key, parse, scan: scanned, ready: false,
-      mode: ['book', 'standard'].includes(stored?.mode) ? stored.mode :
-        (forceBook || scanned || parse.reading_mode === 'book' || detectedBook(parse.book_outline) ? 'book' : 'standard'),
+      mode: forceLiterature ? 'standard' : (['book', 'standard'].includes(stored?.mode) ? stored.mode :
+        (forceBook || scanned || parse.reading_mode === 'book' || detectedBook(parse.book_outline) ? 'book' : 'standard')),
       completed: new Set(Array.isArray(stored?.completed) ? stored.completed.filter(id => typeof id === 'string') : []),
       recaps: sanitizeRecaps(stored?.recaps),
     };
@@ -252,6 +253,9 @@ const BookMode = (() => {
     mode.id = 'book-mode-select';
     mode.setAttribute('aria-label', '当前文档的阅读模式');
     mode.title = '当前文档的阅读模式';
+    if (globalThis.StudyOneWorkspace?.workspace === 'literature' || document.body?.dataset?.workspace === 'literature') {
+      mode.hidden = true;
+    }
     for (const [value, title] of [['standard', '标准阅读'], ['book', '技术书籍']]) {
       const option = element('option', title);
       option.value = value;
@@ -580,11 +584,8 @@ const BookMode = (() => {
     view.progressLocate = element('button', '在目录定位');
     view.progressLocate.type = 'button';
     view.progress.append(view.progressLabel, view.progressChapter, view.progressLocate);
-    const routes = element('button', chapters.length ? '查看章节路线' : '查看按页路线');
-    routes.type = 'button';
-    routes.onclick = () => showTab('route');
-    view.overview.replaceChildren(element('h3', '当前阅读'), view.position, view.chapter, routes);
-    view.route.replaceChildren(element('h3', '章节路线'), pageForm(count));
+    view.overview.replaceChildren(element('h3', '当前阅读'), view.position, view.chapter);
+    view.route.replaceChildren(element('h3', '章节路线'));
     view.current = null;
     view.currentChapter = undefined;
     view.links = new Map();
@@ -596,7 +597,7 @@ const BookMode = (() => {
       view.details = details;
       view.route.append(view.progress, ...toc);
     } else {
-      view.route.append(element('p', '未找到可定位的章节目录。可以输入上方的 PDF 页码继续阅读。'));
+      view.route.append(pageForm(count), element('p', '未找到可定位的章节目录。'));
       view.chapter.append(element('p', '此文档没有可定位的章节目录。'), pageForm(count));
     }
     pageChanged(currentReadingPage() || 1);

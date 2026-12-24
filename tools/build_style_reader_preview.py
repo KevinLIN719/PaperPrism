@@ -14,6 +14,10 @@ def main():
     demo = ROOT / 'browser-demo' / 'dist'
     target = PREVIEW / 'reader-minimal'
     target.mkdir(parents=True, exist_ok=True)
+    current = {path.name for path in demo.iterdir() if path.is_file()}
+    for path in target.iterdir():
+        if path.is_file() and path.suffix in ('.js', '.css', '.json', '.png', '.pdf') and path.name not in current:
+            path.unlink()
     for directory in ('assets', 'vendor'):
         shutil.copytree(demo / directory, target / directory, dirs_exist_ok=True)
     for source in demo.iterdir():

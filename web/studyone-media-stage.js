@@ -10,6 +10,76 @@
       }[ch]));
   }
 
+  function renderInlineMd(raw) {
+    const codeTokens = [];
+    let s = esc(String(raw ?? '')).replace(/`([^`\n]+)`/g, (_, code) => {
+      const idx = codeTokens.length;
+      codeTokens.push(`<code>${code}</code>`);
+      return `\u0000IC${idx}\u0000`;
+    });
+    s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+    s = s.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
+    s = s.replace(/\u0000IC(\d+)\u0000/g, (_, idx) => codeTokens[Number(idx)] || '');
+    return s;
+  }
+
+  function renderRichMd(raw) {
+    const src = String(raw ?? '').replace(/\r\n?/g, '\n').trim();
+    if (!src) return '';
+    const blocks = [];
+    const fenced = src.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
+      const idx = blocks.length;
+      const cls = lang ? ` class="lang-${esc(lang)}"` : '';
+      blocks.push(`<pre class="s1-ex-code"><code${cls}>${esc(code.replace(/\n$/, ''))}</code></pre>`);
+      return `\n\u0000CB${idx}\u0000\n`;
+    });
+    const out = [];
+    let listItems = [];
+    const flushList = () => {
+      if (!listItems.length) return;
+      out.push(`<ul>${listItems.join('')}</ul>`);
+      listItems = [];
+    };
+    for (const rawLine of fenced.split('\n')) {
+      const line = rawLine.trim();
+      const cb = line.match(/^\u0000CB(\d+)\u0000$/);
+      if (cb) {
+        flushList();
+        out.push(blocks[Number(cb[1])] || '');
+        continue;
+      }
+      if (!line) {
+        flushList();
+        continue;
+      }
+      const li = line.match(/^[-*]\s+(.+)$/);
+      if (li) {
+        listItems.push(`<li>${renderInlineMd(li[1])}</li>`);
+        continue;
+      }
+      flushList();
+      out.push(`<p>${renderInlineMd(line)}</p>`);
+    }
+    flushList();
+    return out.join('');
+  }
+
+  function extractSourceFiles(text) {
+    const found = [];
+    const seen = new Set();
+    const re = /\b([A-Za-z_][A-Za-z0-9_.-]{0,60}\.(?:java|py|c|cpp|h|hpp|js|ts|cs|go|rs|sql))\b/g;
+    let m;
+    while ((m = re.exec(String(text || ''))) !== null) {
+      const name = m[1];
+      const key = name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      found.push(name);
+      if (found.length >= 6) break;
+    }
+    return found;
+  }
+
   function formatClock(sec) {
     return global.StudyOnePlayer?.formatClock
       ? global.StudyOnePlayer.formatClock(sec)
@@ -158,6 +228,7 @@
           out.push({
             id: s.id,
             index: i,
+            rawTitle: s.title,
             title: `${i + 1}. ${s.title}`,
             start_s: Number(s.video_span[0]),
             end_s: Number(s.video_span[1]),
@@ -194,21 +265,23 @@
       ).join('');
       slidesBox.innerHTML = `
         <div class="s1-slide-toolbar">
-          <div class="s1-slide-nav">
-            <button type="button" class="s1-btn s1-btn-sm" data-slide-prev ${slidePage <= 1 ? 'disabled' : ''}>← 上页</button>
-            <span class="s1-slide-cur">PDF 第 ${esc(slidePage)} 页</span>
-            <button type="button" class="s1-btn s1-btn-sm" data-slide-next>下页 →</button>
-          </div>
           <div class="s1-slide-pills">${pills}</div>
           <div class="s1-slide-actions">
-            <button type="button" class="s1-btn s1-btn-sm" data-slide-zoom>${slideZoom ? '还原' : '放大'}</button>
-            <button type="button" class="s1-btn s1-btn-sm" data-slide-text>${slideTextFallback ? '看原图' : '纯文本'}</button>
+            <button type="button" class="s1-btn s1-btn-sm" data-slide-zoom aria-label="${slideZoom ? '还原课件缩放' : '放大课件'}">${slideZoom ? '还原' : '放大'}</button>
+            <button type="button" class="s1-btn s1-btn-sm" data-slide-text aria-label="${slideTextFallback ? '查看课件原图' : '查看课件纯文本'}">${slideTextFallback ? '原图' : '纯文本'}</button>
           </div>
         </div>
         <div class="s1-slide-viewport${slideZoom ? ' is-zoomed' : ''}">
           ${slideTextFallback
             ? '<pre class="s1-slide-text-pane" data-slide-text-pane>正在读取本页文本…</pre>'
             : `<img class="s1-slide-img" src="${esc(urlPng)}" alt="课件第 ${esc(slidePage)} 页">`}
+        </div>
+        <div class="s1-slide-foot">
+          <div class="s1-slide-nav">
+            <button type="button" class="s1-btn s1-btn-sm" data-slide-prev aria-label="上一页" ${slidePage <= 1 ? 'disabled' : ''}>‹</button>
+            <span class="s1-slide-cur">${esc(slidePage)}${stepSlides.length ? ` / ${esc(Math.max(slidePage, ...stepSlides.map(s => Number(s.page) || 1)))}` : ''}</span>
+            <button type="button" class="s1-btn s1-btn-sm" data-slide-next aria-label="下一页">›</button>
+          </div>
         </div>
       `;
 
@@ -294,15 +367,15 @@
           ? stepUnits.map(u => {
             const t0 = earliestEvidenceTime(framework, u.evidence_ids);
             const jumpBtn = (t0 !== null && hasPlayableVideo(ctx))
-              ? `<button type="button" class="s1-btn s1-btn-sm s1-inline-jump" data-jump-sec="${t0}">▶ ${formatClock(t0)}</button>`
+              ? `<button type="button" class="s1-btn s1-btn-sm s1-inline-jump" data-jump-sec="${t0}">${formatClock(t0)}</button>`
               : '';
             return `<article class="s1-unit-card">
               <div class="s1-unit-head">
-                <span class="s1-src-badge is-${esc(u.source)}">${esc(sourceLabel(u.source))}</span>
                 <strong>${esc(u.title)}</strong>
                 ${jumpBtn}
+                <span class="s1-unit-source">${esc(sourceLabel(u.source))}</span>
               </div>
-              <p class="s1-unit-text">${esc(u.text)}</p>
+              <div class="s1-unit-text s1-ex-md">${renderRichMd(u.text)}</div>
             </article>`;
           }).join('')
           : '<p class="s1-muted">当前步骤暂无对应精讲要点，可直接查看右侧课件或逐字稿。</p>';
@@ -339,19 +412,46 @@
           bottomBody.innerHTML = '<p class="s1-muted">当前知识点暂无预设练习题，可直接在右侧向 Tutor 提问。</p>';
           return;
         }
+        const stepById = new Map((Array.isArray(session.steps) ? session.steps : []).map(s => [s.id, s]));
         bottomBody.innerHTML = ordered.map(ex => {
           const isCurStep = ex.step_id === stepId;
           const isPicked = ctx.activeExerciseId === ex.exercise_id;
+          const exStep = stepById.get(ex.step_id);
+          const exEv = filterStepEvidence(framework, exStep?.evidence_ids || []);
+          const slidePages = Array.from(new Set([
+            ...exEv.slides.map(s => Number(s.page)).filter(p => Number.isFinite(p) && p > 0),
+            ...exEv.transcripts.map(t => Number(t.page_hint)).filter(p => Number.isFinite(p) && p > 0),
+          ])).sort((a, b) => a - b);
+          const firstOral = exEv.transcripts[0] || null;
+          const provenanceParts = [];
+          if (slidePages.length) {
+            const label = slidePages.length === 1
+              ? `课件第 ${slidePages[0]} 页`
+              : `课件第 ${slidePages[0]}–${slidePages[slidePages.length - 1]} 页`;
+            provenanceParts.push(`<button type="button" class="s1-ex-prov-link" data-ex-jump-page="${slidePages[0]}">${label}</button>`);
+          }
+          if (firstOral && hasPlayableVideo(ctx)) {
+            provenanceParts.push(`<button type="button" class="s1-ex-prov-link" data-ex-jump-sec="${firstOral.start_s}">课堂讲解 ${formatClock(firstOral.start_s)}</button>`);
+          }
+          const provenanceHtml = provenanceParts.length
+            ? `<div class="s1-ex-prov">来源：${provenanceParts.join('<span class="s1-muted"> · </span>')}</div>`
+            : '';
           const opts = Array.isArray(ex.options) && ex.options.length
             ? `<div class="s1-ex-opts">${ex.options.map(opt =>
-              `<button type="button" class="s1-btn s1-btn-sm" data-ex-pick="${esc(ex.exercise_id)}" data-ex-opt="${esc(opt)}" ${isCurStep ? '' : 'disabled'}>${esc(opt)}</button>`
+              `<button type="button" class="s1-btn s1-btn-sm" data-ex-pick="${esc(ex.exercise_id)}" data-ex-opt="${esc(opt)}" ${isCurStep ? '' : 'disabled'}>${renderInlineMd(opt)}</button>`
+            ).join('')}</div>`
+            : '';
+          const srcFiles = extractSourceFiles(ex.prompt);
+          const srcBtns = srcFiles.length
+            ? `<div class="s1-ex-source-row">${srcFiles.map(fn =>
+              `<button type="button" class="s1-btn s1-btn-sm s1-btn-outline" data-open-course-source="${esc(fn)}">查看源码：${esc(fn)}</button>`
             ).join('')}</div>`
             : '';
           const revealed = ex.answer_revealed === true;
           const answerHtml = revealed
             ? `<div class="s1-ex-solution">
-                <div><strong>参考答案：</strong>${esc(ex.reference_answer || '')}</div>
-                ${ex.explanation ? `<div><strong>解析：</strong>${esc(ex.explanation)}</div>` : ''}
+                <div class="s1-ex-md"><strong>参考答案：</strong>${renderRichMd(ex.reference_answer || '')}</div>
+                ${ex.explanation ? `<div class="s1-ex-md"><strong>解析：</strong>${renderRichMd(ex.explanation)}</div>` : ''}
               </div>`
             : '<p class="s1-muted s1-ex-locked">参考答案已隐藏：提交本题作答后解锁，或点击「查看参考解析（记为帮助）」。</p>';
           return `<article class="s1-ex-card${isPicked ? ' is-selected' : ''}${isCurStep ? ' is-current-step' : ''}">
@@ -360,10 +460,12 @@
               <span class="s1-muted">${isCurStep ? '当前微步骤练习' : '其他微步骤'}</span>
               ${revealed ? '<span class="s1-ex-unlocked">已解锁解析</span>' : ''}
             </div>
-            <p class="s1-ex-prompt">${esc(ex.prompt)}</p>
+            ${provenanceHtml}
+            <div class="s1-ex-prompt s1-ex-md">${renderRichMd(ex.prompt)}</div>
+            ${srcBtns}
             ${opts}
             <div class="s1-ex-actions">
-              <button type="button" class="s1-btn s1-btn-sm s1-btn-primary" data-ex-select="${esc(ex.exercise_id)}" ${isCurStep ? '' : 'disabled'}>${isPicked ? '已选中（右侧作答）' : '选中提交给 Tutor'}</button>
+              <button type="button" class="s1-btn s1-btn-sm ${isPicked ? 'is-active' : 's1-btn-outline'}" data-ex-select="${esc(ex.exercise_id)}" ${isCurStep ? '' : 'disabled'}>${isPicked ? '已选中（右侧作答）' : '选中提交给 Tutor'}</button>
               ${(!revealed && isCurStep)
                 ? `<button type="button" class="s1-btn s1-btn-sm" data-ex-reveal="${esc(ex.exercise_id)}">查看参考解析（记为帮助）</button>`
                 : ''}
@@ -371,6 +473,27 @@
             ${answerHtml}
           </article>`;
         }).join('');
+
+        bottomBody.querySelectorAll?.('[data-ex-jump-page]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const p = Number(btn.dataset.exJumpPage);
+            if (p > 0) {
+              callbacks.onJumpSlidePage?.(p);
+              jumpToEvidence({ kind: 'slide', page: p });
+            }
+          });
+        });
+        bottomBody.querySelectorAll?.('[data-ex-jump-sec]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            playAt(Number(btn.dataset.exJumpSec));
+          });
+        });
+
+        bottomBody.querySelectorAll?.('[data-open-course-source]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            callbacks.onOpenCourseSource?.(btn.dataset.openCourseSource);
+          });
+        });
 
         bottomBody.querySelectorAll?.('[data-ex-select]').forEach(btn => {
           btn.addEventListener('click', () => {
@@ -427,12 +550,14 @@
       if (!host) return;
       const top = host.querySelector?.('.s1-stage-top');
       const externalSlides = Boolean(latestCtx?.slidesHost);
-      if (top) top.dataset.viewMode = externalSlides ? 'video' : viewMode;
-      if (latestCtx?.slidesHost) {
+      if (top) top.dataset.viewMode = externalSlides ? (viewMode === 'slides' ? 'slides' : 'video') : viewMode;
+      if (latestCtx?.slidesHost && !latestCtx?.externalRightTabs) {
         latestCtx.slidesHost.hidden = (viewMode === 'video');
       }
       host.querySelectorAll?.('[data-view-mode]').forEach(btn => {
-        btn.setAttribute('aria-pressed', String(btn.dataset.viewMode === viewMode));
+        const active = btn.dataset.viewMode === viewMode;
+        btn.setAttribute('aria-pressed', String(active));
+        btn.classList.toggle('is-active', active);
       });
     }
 
@@ -476,26 +601,16 @@
         }
         host.innerHTML = `
           <div class="s1-stage-toolbar">
-            <div class="s1-stage-view-btns" role="group" aria-label="视图切换">
-              <button type="button" class="s1-btn s1-btn-sm" data-view-mode="split">视频 + 课件</button>
-              <button type="button" class="s1-btn s1-btn-sm" data-view-mode="video" ${videoAvailable ? '' : 'disabled'}>仅视频</button>
-              <button type="button" class="s1-btn s1-btn-sm" data-view-mode="slides">仅课件</button>
-            </div>
             <label class="s1-autopause-toggle">
               <input type="checkbox" id="s1-autopause-chk" ${autoPause ? 'checked' : ''}>
               <span>到点自动暂停</span>
             </label>
-            <div style="margin-left:auto;display:flex;gap:6px;align-items:center">
-              <button type="button" class="s1-btn s1-btn-sm" data-scroll-tutor>↓ Tutor 练习</button>
-              <button type="button" class="s1-btn s1-btn-sm" data-toggle-layout>精简讲练</button>
-            </div>
           </div>
-          <div class="s1-stage-top" data-stage-top data-view-mode="${esc(externalSlides ? 'video' : viewMode)}">
+          <div class="s1-stage-top" data-stage-top data-view-mode="${esc(externalSlides ? (viewMode === 'slides' ? 'slides' : 'video') : viewMode)}">
             <div class="s1-stage-video-col" data-video-col></div>
             <div class="s1-stage-slides-col" data-slides-col${externalSlides ? ' hidden' : ''}></div>
           </div>
           <div class="s1-stage-bottom">
-            <div class="s1-step-strip" data-step-strip></div>
             <div class="s1-bottom-tabs" role="tablist">
               <button type="button" class="s1-bottom-tab" role="tab" data-bottom-tab="summary">精讲与要点</button>
               <button type="button" class="s1-bottom-tab" role="tab" data-bottom-tab="exercises">随堂练习</button>
@@ -509,6 +624,7 @@
           btn.addEventListener('click', () => {
             viewMode = btn.dataset.viewMode;
             syncViewMode();
+            callbacks.onViewModeChange?.(viewMode);
           });
         });
         host.querySelector?.('#s1-autopause-chk')?.addEventListener('change', e => {
@@ -539,13 +655,8 @@
             onSelectChapter: ch => {
               if (typeof ch.index === 'number') callbacks.onJumpStep?.(ch.index);
             },
-            onCheckpointQuiz: () => {
-              bottomTab = 'exercises';
-              updateBottomTabs();
-              if (latestCtx) {
-                const s = latestCtx.session?.steps?.[latestCtx.session?.current_step_index || 0];
-                renderBottomPane(host.querySelector?.('[data-bottom-body]'), latestCtx, filterStepEvidence(latestCtx.framework, s?.evidence_ids || []));
-              }
+            onCheckpointQuiz: ch => {
+              callbacks.onCheckpointQuiz?.(ch);
             },
             onCheckpointNext: ch => {
               if (ch && typeof ch.index === 'number') {
@@ -574,32 +685,8 @@
       syncViewMode();
       updateBottomTabs();
 
-      const strip = host.querySelector?.('[data-step-strip]');
-      if (strip) {
-        strip.innerHTML = steps.map((s, idx) => {
-          const isCur = idx === curIdx;
-          const isDone = doneSet.has(s.id);
-          const span = Array.isArray(s.video_span)
-            ? ` ${formatClock(s.video_span[0])}–${formatClock(s.video_span[1])}`
-            : '';
-          return `<button type="button" class="s1-step-chip${isCur ? ' is-current' : ''}${isDone ? ' is-done' : ''}" data-strip-step="${idx}">
-            ${isDone ? '✅' : (isCur ? '●' : '○')} ${idx + 1}. ${esc(s.title)}${span ? `<small>${esc(span)}</small>` : ''}
-          </button>`;
-        }).join('');
-        strip.querySelectorAll?.('[data-strip-step]').forEach(btn => {
-          btn.addEventListener('click', () => {
-            const idx = Number(btn.dataset.stripStep);
-            const targetStep = steps[idx];
-            if (targetStep && Array.isArray(targetStep.video_span) && player) {
-              player.seek(targetStep.video_span[0]);
-            }
-            callbacks.onJumpStep?.(idx);
-          });
-        });
-      }
-
       const slidesTarget = getSlidesTarget(ctx);
-      if (ctx.slidesHost) ctx.slidesHost.hidden = (viewMode === 'video');
+      if (ctx.slidesHost && !ctx.externalRightTabs) ctx.slidesHost.hidden = (viewMode === 'video');
       renderSlidesBody(slidesTarget, ctx, stepEvidence.slides);
       renderBottomPane(host.querySelector?.('[data-bottom-body]'), ctx, stepEvidence);
     }
@@ -660,11 +747,29 @@
       }
     }
 
+    function playAt(seconds) {
+      if (!player) return;
+      if (viewMode === 'slides') {
+        viewMode = 'split';
+        syncViewMode();
+      }
+      if (Number.isFinite(Number(seconds))) {
+        player.seek(Number(seconds));
+      }
+      player.play();
+    }
+
+    function showCompletedCheckpoint(info = {}) {
+      player?.showCompletedBanner?.(info);
+    }
+
     return {
       render,
       destroy,
       jumpToEvidence,
       seekTo,
+      playAt,
+      showCompletedCheckpoint,
       setBottomTab,
       getState: () => ({ viewMode, bottomTab, slidePage, autoPause, hasPlayer: Boolean(player) }),
     };

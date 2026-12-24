@@ -11,9 +11,9 @@
       tagline: '学者纸艺',
       idle: '/assets/mascots/owl/idle.png',
       reading: '/assets/mascots/owl/reading.png',
-      idleHint: '读到哪里卡住了？\n把我拖到那一段，一起对照原文。\n也可以先选段，再点我。',
-      readingHint: '就从这一段开始！\n讲解已展开，我们逐句核对原文。\n换一段时，再把我拖过去。',
-      readyHint: '这一段的讲解准备好了。\n对照原文看看，哪里还想深究？',
+      idleHint: '拖到段落，或选段后点我讲解',
+      readingHint: '讲解已展开，可继续拖到下一段',
+      readyHint: '本段讲解已就绪，拖到下一段继续',
     },
     {
       id: 'ori',
@@ -22,9 +22,9 @@
       tagline: '折纸几何',
       idle: '/assets/mascots/ori/idle.png',
       reading: '/assets/mascots/ori/reading.png',
-      idleHint: '折一页，一起精读。\n把我拖到任意段落，马上拆解要点。\n也可以先点段落，再点我。',
-      readingHint: '已折到这一段！\n分层讲解展开了，对着原文看吧。',
-      readyHint: '这一段已经整理好啦。\n需要看下一段时，直接把我拖过去。',
+      idleHint: '拖到段落，或选段后点我拆解要点',
+      readingHint: '分层讲解已展开，拖到下一段继续',
+      readyHint: '本段已整理好，拖到下一段继续',
     },
     {
       id: 'bot',
@@ -33,9 +33,9 @@
       tagline: '极简工业',
       idle: '/assets/mascots/bot/idle.png',
       reading: '/assets/mascots/bot/reading.png',
-      idleHint: '需要照亮哪一段？\n把我拖过去，马上展开分段解读。\n也可以先选中段落，再点我。',
-      readingHint: '聚光灯已打在这一段！\n结合原文逐条核对吧。',
-      readyHint: '本段解读已就绪。\n拖到下一段继续点亮。',
+      idleHint: '拖到段落，或选段后点我展开解读',
+      readingHint: '分段解读已展开，拖到下一段继续',
+      readyHint: '本段解读已就绪，拖到下一段继续',
     },
   ];
   const BY_ID = Object.fromEntries(CATALOG.map(item => [item.id, item]));

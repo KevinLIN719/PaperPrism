@@ -40,9 +40,8 @@ function renderLayeredExplanation(idx) {
       add('h4','直白解释');add('p',result.plain);
       const background = document.createElement('details');
       const backgroundTitle = document.createElement('summary'); backgroundTitle.textContent = '必要背景'; background.appendChild(backgroundTitle);
-      const backgroundText = document.createElement('p'); backgroundText.textContent = result.background || '本次原文材料不足以补充可靠背景，可就具体概念继续追问。'; background.appendChild(backgroundText);
+      const backgroundText = document.createElement('p'); backgroundText.textContent = result.background || '暂无补充背景'; background.appendChild(backgroundText);
       content.appendChild(background);
-      const note = document.createElement('p'); note.textContent = '理解补充：依据相关原文整理，帮助理解，不作为作者的新结论。'; note.className = 'explanation-note'; background.appendChild(note);
       if (result.expressions.length) {
         const expressions = document.createElement('details');
         const expressionsTitle = document.createElement('summary'); expressionsTitle.textContent = '英文关键表达'; expressions.appendChild(expressionsTitle); content.appendChild(expressions);

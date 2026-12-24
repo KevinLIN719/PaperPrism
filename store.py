@@ -115,7 +115,7 @@ def merge(sha, patch, path=None):
             counts[page] = counts.get(page, 0) + 1
             if counts[page] > 3:
                 raise ValueError('每页最多添加三个书签')
-    data = load(sha) or {"sha": sha, "notes": [], "entries": [], "asks": [], "annots": {}}
+    data = load(sha) or {"sha": sha, "notes": [], "entries": [], "asks": [], "annots": {}, "highlights": []}
     if isinstance(patch.get('parse'), dict):
         data['notes'] = note_anchors.migrate(data.get('notes', []), data.get('parse'), patch['parse'])
     for k in ("parse", "summary", "summary_meta", "repro", "zhihu", "usage", "file", "size", "reading_goal", "reading_discipline", "reading_bookmark", "repro_resources", "book_progress"):
@@ -206,6 +206,9 @@ def merge(sha, patch, path=None):
         note['anchor_source'] = {'idx': idx, 'page': para.get('page'), 'text': para['text'], 'parse_version': parsed.get('parse_version')}
         note.update(idx=idx, anchor_indices=[idx], anchor_status='attached', anchor_reason='manual')
 
+    if "discussion_sessions" in patch:
+        data["discussion_sessions"] = patch["discussion_sessions"]
+
     if "ask" in patch and isinstance(patch["ask"], dict):
         data.setdefault("asks", []).append(patch["ask"])
 
@@ -215,7 +218,54 @@ def merge(sha, patch, path=None):
         data["asks"] = [r for r in data.get("asks", []) if r.get("id") != patch["del_ask"]]
         data["ask_reviews"] = {k:r for k,r in data.get("ask_reviews",{}).items() if r.get("ask_id") != patch["del_ask"]}
 
+    if "highlight" in patch:
+        hl = _normalize_highlight(patch["highlight"])
+        items = list(data.get("highlights") or [])
+        items = [r for r in items if isinstance(r, dict) and r.get("id") != hl["id"]]
+        items.append(hl)
+        data["highlights"] = items
+
+    if "del_highlight" in patch:
+        hid = str(patch["del_highlight"] or "").strip()
+        if hid:
+            data["highlights"] = [r for r in (data.get("highlights") or []) if isinstance(r, dict) and r.get("id") != hid]
+
     return save(sha, data)
+
+
+HIGHLIGHT_COLORS = ("yellow", "green", "blue", "pink", "purple")
+
+
+def _normalize_highlight(raw):
+    if not isinstance(raw, dict):
+        raise ValueError("荧光标记格式不正确")
+    hid = str(raw.get("id") or "").strip()
+    if not hid or len(hid) > 80:
+        raise ValueError("荧光标记 ID 无效")
+    page = raw.get("page")
+    if type(page) is not int or page < 1:
+        raise ValueError("荧光标记页码无效")
+    color = str(raw.get("color") or "").strip().lower()
+    if color not in HIGHLIGHT_COLORS:
+        raise ValueError("不支持的荧光标记颜色")
+    rects_raw = raw.get("rects")
+    if not isinstance(rects_raw, list) or not rects_raw or len(rects_raw) > 200:
+        raise ValueError("荧光标记区域无效")
+    rects = []
+    for r in rects_raw:
+        if not isinstance(r, dict):
+            raise ValueError("荧光标记矩形无效")
+        try:
+            x, y, w, h = float(r["x"]), float(r["y"]), float(r["w"]), float(r["h"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("荧光标记坐标无效") from exc
+        if not (0.0 <= x <= 1.0 and 0.0 <= y <= 1.0 and 0.0 < w <= 1.0 and 0.0 < h <= 1.0):
+            raise ValueError("荧光标记坐标超出范围")
+        rects.append({"x": round(x, 6), "y": round(y, 6), "w": round(w, 6), "h": round(h, 6)})
+    text = str(raw.get("text") or "").strip()[:4000]
+    ts = raw.get("ts")
+    ts_val = int(ts) if isinstance(ts, (int, float)) and ts > 0 else int(time.time() * 1000)
+    return {"id": hid, "page": page, "color": color, "text": text, "rects": rects, "ts": ts_val}
 
 
 def library():

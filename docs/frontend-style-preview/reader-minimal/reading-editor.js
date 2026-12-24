@@ -31,7 +31,11 @@ function writeDraft(key,value) {
     return true;
   } catch { return false; }
 }
-function draftKey(name) { return state.sha ? 'paperprism-draft:'+state.sha+':'+name : null; }
+function draftKey(name) {
+  if (!state.sha) return null;
+  const ws = globalThis.StudyOneWorkspace;
+  return ws ? ws.storageKey('draft', state.sha + ':' + name) : 'paperprism-draft:' + state.sha + ':' + name;
+}
 // Only offer drafts that the current paper's editors can safely reopen.
 function resumableDrafts() {
   const prefix=draftKey('');

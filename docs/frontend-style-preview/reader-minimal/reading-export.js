@@ -34,7 +34,7 @@ function buildReadingExport(bundle) {
     text:`书签颜色 ${mark.color || '#ffffff'}`,
     refs:[source({page:mark.page,text:mark.text,idx:mark.idx})].filter(Boolean)
   })));
-  add('追问记录',(bundle.asks || []).filter(ask=>!ask.pending).map(ask=>{
+  add('讨论记录',(bundle.asks || []).filter(ask=>!ask.pending).map(ask=>{
     const evidence=ask.evidence;
     const records=evidence ? evidence.sources.filter(s=>evidence.cited.includes(s.idx)) : ask.sources || [];
     const warnings=[];
@@ -74,7 +74,7 @@ function exportSummary(sections){
       if(!block.refs.length) missing++;
       if(block.unresolved) unresolved++;
     }
-    if(missing && ['核心主张','我的批注','追问记录','书签与未解问题','图表解读'].includes(section.title))
+    if(missing && ['核心主张','我的批注','讨论记录','书签与未解问题','图表解读'].includes(section.title))
       warnings.push(section.title+'中有 '+missing+' 条未附原文快照。');
     if(unresolved) warnings.push(unresolved+' 条批注仍待定位。');
   }
@@ -196,7 +196,7 @@ exportSave.onclick=()=>{
   const title=state.path.split('/').pop().replace(/\.pdf$/i,'');
   const doc=selectedExport(title);
   const html=exportFormat.value==='html';
-  const form=document.createElement('form');form.method='POST';form.action='/api/export-notes';form.hidden=true;
+  const form=document.createElement('form');form.method='POST';form.action=globalThis.StudyOneWorkspace ? globalThis.StudyOneWorkspace.apiUrl('/api/export-notes') : '/api/export-notes';form.hidden=true;
   for(const [name,value] of [['name',title+'-阅读笔记.'+(html ? 'html' : 'md')],['content',html ? readingExportHTML(doc) : readingExportMarkdown(doc)]]) {
     const field=document.createElement('input');field.type='hidden';field.name=name;field.value=value;form.appendChild(field);
   }

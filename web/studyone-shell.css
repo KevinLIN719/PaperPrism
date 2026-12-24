@@ -112,21 +112,60 @@ html[data-reader-dark] {
   align-items: center;
   gap: 6px;
   padding: 6px 11px;
-  border: 1px solid var(--s1-line);
-  background: var(--s1-soft);
-  color: var(--s1-ink);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--s1-muted);
   font: inherit;
   cursor: pointer;
 }
 
-.s1-btn:hover:not(:disabled) {
-  background: var(--s1-hover);
-  border-color: var(--s1-ink);
+.s1-btn:hover:not(:disabled),
+.s1-btn:focus-visible:not(:disabled) {
+  background: var(--s1-soft);
+  color: var(--s1-ink);
+  border-color: transparent;
 }
 
 .s1-btn:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+.s1-btn[hidden] {
+  display: none;
+}
+
+.s1-btn-outline,
+.s1-set-body .s1-btn:not(.s1-btn-primary),
+.s1-task-row .s1-btn:not(.s1-btn-primary),
+.s1-legacy-row .s1-btn:not(.s1-btn-primary),
+.s1-health-strip .s1-btn:not(.s1-btn-primary),
+.s1-legacy-banner .s1-btn:not(.s1-btn-primary) {
+  border-color: var(--s1-line);
+  background: transparent;
+  color: var(--s1-ink);
+}
+
+.s1-task-row .s1-btn:not(.s1-btn-primary),
+.s1-legacy-row .s1-btn:not(.s1-btn-primary) {
+  background: var(--s1-paper);
+}
+
+.s1-btn-outline:hover:not(:disabled),
+.s1-btn-outline:focus-visible:not(:disabled),
+.s1-set-body .s1-btn:not(.s1-btn-primary):hover:not(:disabled),
+.s1-set-body .s1-btn:not(.s1-btn-primary):focus-visible:not(:disabled),
+.s1-task-row .s1-btn:not(.s1-btn-primary):hover:not(:disabled),
+.s1-task-row .s1-btn:not(.s1-btn-primary):focus-visible:not(:disabled),
+.s1-legacy-row .s1-btn:not(.s1-btn-primary):hover:not(:disabled),
+.s1-legacy-row .s1-btn:not(.s1-btn-primary):focus-visible:not(:disabled),
+.s1-health-strip .s1-btn:not(.s1-btn-primary):hover:not(:disabled),
+.s1-health-strip .s1-btn:not(.s1-btn-primary):focus-visible:not(:disabled),
+.s1-legacy-banner .s1-btn:not(.s1-btn-primary):hover:not(:disabled),
+.s1-legacy-banner .s1-btn:not(.s1-btn-primary):focus-visible:not(:disabled) {
+  background: var(--s1-soft);
+  border-color: var(--s1-ink);
+  color: var(--s1-ink);
 }
 
 .s1-btn-primary {
@@ -135,10 +174,33 @@ html[data-reader-dark] {
   border-color: var(--s1-accent);
 }
 
-.s1-btn-primary:hover:not(:disabled) {
+.s1-btn-primary:hover:not(:disabled),
+.s1-btn-primary:focus-visible:not(:disabled) {
   opacity: 0.88;
   background: var(--s1-accent);
+  border-color: var(--s1-accent);
   color: var(--s1-on-accent);
+}
+
+.s1-btn.is-active,
+.s1-btn[aria-selected="true"],
+.s1-filter-bar button[aria-pressed="true"] {
+  color: var(--s1-ink);
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--s1-ink);
+  background: transparent;
+  border-color: transparent;
+}
+
+button:focus-visible,
+a:focus-visible,
+select:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+summary:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--s1-ink);
+  outline-offset: 2px;
 }
 
 .s1-badge {
@@ -311,10 +373,13 @@ html[data-reader-dark] {
   margin-bottom: 10px;
 }
 
-.s1-filter-bar button[aria-pressed="true"] {
-  background: var(--s1-accent);
-  color: var(--s1-on-accent);
-  border-color: var(--s1-accent);
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 @media (max-width: 720px) {
@@ -367,11 +432,11 @@ html[data-reader-dark] {
 /* Books Workspace Chapter Recap & Evidence Card */
 .book-recap-card {
   margin: 12px 0;
-  padding: 10px 12px;
-  border: 1px solid var(--s1-line, #dcdfe4);
-  border-left: 3px solid var(--s1-books, #2f6f5e);
-  border-radius: 6px;
-  background: var(--s1-soft, #f6f8f7);
+  padding: 12px 0 4px;
+  border: 0;
+  border-top: 1px solid var(--s1-line, #dcdfe4);
+  border-radius: 0;
+  background: transparent;
 }
 
 .book-recap-head {
@@ -472,10 +537,16 @@ body[data-workspace] #bar #book-mode-select {
   max-width: 102px;
 }
 
+@media (min-width: 1251px) {
+  body[data-workspace] #bar {
+    flex-wrap: nowrap;
+  }
+}
+
 body[data-workspace] #bar #bar-meta {
   flex: 0 1 auto;
   min-width: 0;
-  max-width: 220px;
+  max-width: 180px;
   margin-left: auto;
   flex-wrap: nowrap;
   align-items: center;

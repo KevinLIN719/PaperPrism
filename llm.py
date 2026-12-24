@@ -1,6 +1,7 @@
 """OpenAI-compatible LLM client, cost estimation, quote matching, summary, annotation, and Q&A helpers."""
 
 import json
+import math
 import os
 import re
 import time
@@ -166,21 +167,21 @@ def _save_settings(patch):
         if "provider" in patch and patch["provider"] != alias:
             raise ValueError("文本来源声明冲突")
         patch["provider"] = alias
-    if patch.get("vision_provider", "") not in ("", "api", "inherit", "app", "cli"):
+    if patch.get("vision_provider", "") not in ("", "api", "inherit", "app", "cli", "agy"):
         raise ValueError("视觉来源无效")
     cur = dict(_settings())
     if "authorized_course_roots" in patch:
         from course_tracks import validate_roots
         project = Path(_LEGACY_SETTINGS_PATH).resolve().parent
         cur["authorized_course_roots"] = validate_roots(patch["authorized_course_roots"], project)
-    if patch.get("provider", "api") not in ("", "api", "cli", "app"):
+    if patch.get("provider", "api") not in ("", "api", "cli", "app", "agy"):
         raise ValueError("Invalid provider")
     for k in ("provider", "base", "model", "key", "vision_base", "vision_model", "vision_key", "zhihu_access_secret", *_MODEL_FIELDS):
         if k in patch:
             if not isinstance(patch[k], str):
                 raise ValueError("设置值必须为字符串")
             v = patch[k].strip()
-            if k.endswith("_reasoning_effort") and v not in ("", "none", "minimal", "low", "medium", "high", "xhigh"):
+            if k.endswith("_reasoning_effort") and v not in ("", "none", "minimal", "low", "medium", "high", "xhigh", "max"):
                 raise ValueError("推理强度无效")
             if k == "zhihu_access_secret" and v and not all(33 <= ord(c) <= 126 for c in v):
                 raise ValueError("请输入知乎 Access Secret 原值，不含空格、换行或 Bearer 前缀")
@@ -270,12 +271,20 @@ def _codex_config(mode, prefix, inherited=None):
 
 def _text_config():
     mode = _settings().get("provider", "api")
+    if mode == "agy":
+        return _agy_config("text")
     return _codex_config(mode, "text") if mode in ("cli", "app") else api_config()
+
+
+def _agy_config(prefix, inherited=None):
+    cfg = _codex_config("agy", prefix, inherited)
+    return {**cfg, "base": "agy://local", "model": cfg["codex_model"] or "agy-cli"}
 
 
 def channel_info(cfg):
     return dict(channel=cfg.get("provider", "api"), model=cfg.get("model", ""), base=cfg.get("base", ""),
-                ready=bool(cfg.get("provider") or (cfg.get("key") and cfg.get("model"))))
+                ready=bool(cfg.get("provider") or (cfg.get("key") and cfg.get("model"))),
+                **({"supports_vision": True} if cfg.get("provider") == "agy" else {}))
 
 
 def snapshot():
@@ -314,6 +323,8 @@ def vision_config():
 
 def _vision_config(text):
     mode = _settings().get("vision_provider", "api")
+    if mode == "agy" or (mode == "inherit" and text.get("provider") == "agy"):
+        return _agy_config("vision", text if mode == "inherit" else None)
     if mode == "inherit":
         if text.get("provider"):
             return _codex_config(text["provider"], "vision", text)
@@ -399,6 +410,13 @@ def _invalid_json_constant(value):
     raise ValueError("JSON 中不允许非常量数值 " + value)
 
 
+def _finite_json_float(value):
+    number = float(value)
+    if not math.isfinite(number):
+        return _invalid_json_constant(value)
+    return number
+
+
 def output_object(**fields):
     properties = {name: {"type": schema} if isinstance(schema, str) else schema
                   for name, schema in fields.items()}
@@ -418,7 +436,7 @@ def chat(messages, temperature=0.3, max_tokens=2400, timeout=120, json_mode=True
         timeout = min(timeout, deadline - time.monotonic())
         if timeout <= 0:
             raise RuntimeError("模型任务超时")
-    if cfg.get("provider") in ("cli", "app"):
+    if cfg.get("provider") in ("cli", "app", "agy"):
         import subscription
         options = {}
         if cfg.get("codex_model"):
@@ -432,7 +450,8 @@ def chat(messages, temperature=0.3, max_tokens=2400, timeout=120, json_mode=True
         text = subscription.run(cfg["provider"], messages, timeout, json_mode, **options)
         if json_mode:
             try:
-                if not isinstance(json.loads(text, parse_constant=_invalid_json_constant), dict):
+                if not isinstance(json.loads(text, parse_constant=_invalid_json_constant,
+                                             parse_float=_finite_json_float), dict):
                     raise ValueError("需要 JSON 对象")
             except (ValueError, TypeError) as exc:
                 raise RuntimeError("订阅模型未返回有效 JSON 对象") from exc
@@ -1340,93 +1359,3 @@ def retrieve(parsed, question, k=3, exclude=None):
         score=sum((1+math.log(1+tokens.count(term)))*math.log(1+len(docs)/(1+sum(term in other for other in docs.values()))) for term in present)
         scored.append((score,i))
     return [i for _,i in sorted(scored,key=lambda v:(-v[0],v[1]))[:k]]
-
-
-def search_query(parsed, question, idx=None):
-    """Expand a Chinese question into English retrieval terms without inventing facts."""
-    if not re.search(r'[\u4e00-\u9fff]',question):return question,{}
-    cfg=config()
-    options={'thinking':False} if cfg['base'] in ('https://api.deepseek.com','https://api.deepseek.com/v1') else {}
-    title=parsed.get('title') or next((p['text'] for p in parsed['paras'] if p.get('kind')=='title'),'')
-    selected=parsed['paras'][idx]['text'][:300] if idx is not None and 0<=idx<len(parsed['paras']) else ''
-    usage={}
-    aliases={'原料':'synthesis formulation monomer curing agent ingredients composition',
-             '组成':'synthesis constituent composition monomer ingredients',
-             '形变':'deformation glass transition temperature heating cooling shape fixation recovery',
-             '优点':'advantages benefits discussion', '缺点':'limitations drawbacks discussion',
-             '优缺点':'advantages limitations discussion challenges'}
-    intent=' '.join(v for key,v in aliases.items() if key in question)
-    try:
-        text,usage=chat([{'role':'system','content':'将中文论文阅读问题转换成英文原文检索词。只生成检索词，不回答问题，不虚构论文事实。给出问题的专业词、通用同义词和相关章节词；避免只输出在全文重复的论文主题或缩写。只输出JSON {"terms":[5到12个英文词或短语]}。'},
-                         {'role':'user','content':json.dumps({'question':question,'paper_title':title,'selected_context':selected},ensure_ascii=False)}],
-                        cfg=cfg,json_mode=True,max_tokens=500,**options)
-        raw=json.loads(text)
-        terms=raw.get('terms',[])
-        if isinstance(terms,list) and any(isinstance(t,str) for t in terms):
-            return intent+' '+' '.join(t[:80] for t in terms[:12] if isinstance(t,str)),usage
-    except (ValueError,RuntimeError,TypeError,AttributeError):pass
-    return question+' '+intent,usage
-
-
-def ask(parsed, question, idx=None, summary=None, timeout=120):
-    """Answer a reader question using selected/retrieved source paragraphs and summary context."""
-    import time as _t
-
-    paras = parsed["paras"]
-    query, query_usage = search_query(parsed, question, idx)
-    picked = retrieve(parsed, query, 4, exclude=idx)
-    if not picked and summary:
-        # Fall back to summary claim paragraphs when retrieval finds no matches.
-        picked = [c["idx"] for c in (summary.get("claims") or [])[:3]
-                  if isinstance(c.get("idx"), int) and 0 <= c["idx"] < len(paras)]
-    blocks = []
-    provided = []
-    if idx is not None and 0 <= idx < len(paras):
-        blocks.append("[#%d 读者选中] %s" % (idx, paras[idx]["text"][:3500]))
-        provided.append(idx)
-    for i in picked:
-        blocks.append("[#%d] %s" % (i, paras[i]["text"][:3500]))
-        provided.append(i)
-    if not blocks:
-        for i in range(min(3, len(paras))):
-            blocks.append("[#%d] %s" % (i, paras[i]["text"][:3500]))
-            provided.append(i)
-    ctx = ""
-    if summary:
-        ctx = "摘要要点：%s\n关键主张：%s\n" % (
-            "；".join(summary.get("tl_dr") or []),
-            "；".join(c.get("claim", "") for c in (summary.get("claims") or [])[:5]),
-        )
-    user = "论文标题：%s\n%s\n材料段落：\n\n%s\n\n读者的问题：%s" % (
-        parsed.get("title") or "",
-        ctx,
-        "\n\n".join(blocks),
-        question,
-    )
-    t0 = _t.time()
-    text, usage = chat(
-        [{"role": "system", "content": ASK_SYSTEM}, {"role": "user", "content": user}],
-        temperature=0.2,
-        max_tokens=900,
-        timeout=timeout,
-        json_mode=False,
-        thinking=False if config()["base"] in ("https://api.deepseek.com", "https://api.deepseek.com/v1") else None,
-    )
-    if not isinstance(text, str) or not text.strip() or usage.get("finish_reason") == "length":
-        raise ValueError("追问未返回完整回答，请重试")
-    usage = merge_usage(usage, query_usage)
-    text = re.sub(r'\*\*(.+?)\*\*', r'\1', text, flags=re.S)
-    used = list(dict.fromkeys(provided))
-    references = list(dict.fromkeys(int(a or b) for a, b in re.findall(r"\[\s*#(\d+)\s*\]|#(\d+)", text)))
-    sources = [{"idx":i,"page":paras[i]["page"],"text":paras[i]["text"][:3500],
-                "truncated":len(paras[i]["text"]) > 3500} for i in used]
-    return {
-        "answer": text.strip(),
-        "used": used,
-        "sources": sources,
-        "cited": [i for i in references if i in used],
-        "unverified_citations": [i for i in references if i not in used],
-        "citation_version": 1,
-        "meta": {"ms": int((_t.time() - t0) * 1000), "usage": usage or {},
-                 "retrieved": picked, "cost": usage_info(usage, config()["model"])},
-    }

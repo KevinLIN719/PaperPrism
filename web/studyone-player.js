@@ -91,6 +91,7 @@
     let chapters = [];
     let activeChapterId = '';
     let source = null;
+    let completedNextAction = null;
 
     const timeListeners = [];
     const endListeners = [];
@@ -124,52 +125,102 @@
 
     function renderMarkers() {
       if (!markerBar) return;
-      const total = Math.max(
-        durationHint || 0,
-        Number(source?.duration_s || 0),
-        Number(videoEl?.duration || 0),
-        ...chapters.map(ch => Number(ch.end_s || 0)),
-        1,
-      );
       if (!chapters.length) {
         markerBar.hidden = true;
         markerBar.innerHTML = '';
         return;
       }
       markerBar.hidden = false;
-      markerBar.innerHTML = chapters.map(ch => {
+      markerBar.innerHTML = chapters.map((ch, idx) => {
         const start = Math.max(0, Number(ch.start_s || 0));
         const end = Math.max(start, Number(ch.end_s || start));
-        const leftPct = Math.min(99, (start / total) * 100);
-        const widthPct = Math.max(1.5, Math.min(100 - leftPct, ((end - start) / total) * 100));
+        const spanWeight = Math.max(1, end - start);
         const cls = [
           's1-player-marker',
           ch.id === activeChapterId ? 'is-active' : '',
           ch.done ? 'is-done' : '',
         ].filter(Boolean).join(' ');
-        const tip = `${ch.title || ch.id} (${formatClock(start)}–${formatClock(end)})`;
-        return `<button type="button" class="${cls}" data-ch-id="${esc(ch.id)}" style="left:${leftPct.toFixed(2)}%;width:${widthPct.toFixed(2)}%" title="${esc(tip)}" aria-label="${esc(tip)}"></button>`;
+        const cleanTitle = cleanChapterName(ch);
+        const tip = `${cleanTitle} ${formatClock(start)}–${formatClock(end)}`;
+        return `<button type="button" class="${cls}" data-ch-id="${esc(ch.id)}" data-ch-idx="${idx}" style="flex:${spanWeight.toFixed(2)} 1 0%" title="${esc(tip)}" aria-label="${esc(tip)}"></button>`;
       }).join('');
-      markerBar.querySelectorAll?.('[data-ch-id]').forEach(btn => {
+      const buttons = Array.from(markerBar.querySelectorAll?.('[data-ch-id]') || []);
+      buttons.forEach((btn, idx) => {
         btn.addEventListener('click', () => {
           const found = chapters.find(c => c.id === btn.dataset.chId);
           if (!found) return;
           seek(found.start_s);
           options.onSelectChapter?.(found);
         });
+        btn.addEventListener('keydown', e => {
+          if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+          e.preventDefault();
+          const nextIdx = Math.min(chapters.length - 1, Math.max(0, idx + (e.key === 'ArrowRight' ? 1 : -1)));
+          const nextCh = chapters[nextIdx];
+          if (!nextCh) return;
+          seek(nextCh.start_s);
+          options.onSelectChapter?.(nextCh);
+          const nextBtns = markerBar?.querySelectorAll?.('[data-ch-id]');
+          nextBtns?.[nextIdx]?.focus?.();
+        });
       });
+    }
+
+    function cleanChapterName(chapter) {
+      const raw = String(chapter?.rawTitle || chapter?.title || chapter?.id || '').trim();
+      return raw.replace(/^\d+\.\s*/, '') || raw;
     }
 
     function showCheckpointBanner(chapter) {
       if (!bannerEl) return;
+      completedNextAction = null;
       bannerEl.hidden = false;
+      if (bannerEl.dataset) bannerEl.dataset.apMode = 'paused';
       const titleEl = bannerEl.querySelector?.('[data-ap-title]');
       if (titleEl) {
-        titleEl.textContent = `已播完「${chapter.title || chapter.id}」（${formatClock(chapter.start_s)}–${formatClock(chapter.end_s)}），已自动暂停`;
+        titleEl.textContent = `「${cleanChapterName(chapter)}」讲完了`;
+      }
+      const quizBtn = bannerEl.querySelector?.('[data-ap-quiz]');
+      const nextBtn = bannerEl.querySelector?.('[data-ap-next]');
+      const replayBtn = bannerEl.querySelector?.('[data-ap-replay]');
+      if (quizBtn) {
+        quizBtn.hidden = false;
+        quizBtn.textContent = '做随堂练习';
+        quizBtn.classList?.add?.('s1-btn-primary');
+      }
+      if (nextBtn) {
+        nextBtn.hidden = false;
+        nextBtn.textContent = '继续播放';
+        nextBtn.classList?.remove?.('s1-btn-primary');
+      }
+      if (replayBtn) {
+        replayBtn.hidden = false;
+      }
+    }
+
+    function showCompletedBanner(info = {}) {
+      if (!bannerEl) return;
+      completedNextAction = typeof info.onNext === 'function' ? info.onNext : null;
+      bannerEl.hidden = false;
+      if (bannerEl.dataset) bannerEl.dataset.apMode = 'completed';
+      const titleEl = bannerEl.querySelector?.('[data-ap-title]');
+      if (titleEl) {
+        titleEl.textContent = `已完成 ${Number(info.completedCount || 0)}/${Number(info.totalCount || 0)}`;
+      }
+      const quizBtn = bannerEl.querySelector?.('[data-ap-quiz]');
+      const nextBtn = bannerEl.querySelector?.('[data-ap-next]');
+      const replayBtn = bannerEl.querySelector?.('[data-ap-replay]');
+      if (quizBtn) quizBtn.hidden = true;
+      if (replayBtn) replayBtn.hidden = true;
+      if (nextBtn) {
+        nextBtn.hidden = info.hasNext === false;
+        nextBtn.textContent = '继续下一个知识点';
+        nextBtn.classList?.add?.('s1-btn-primary');
       }
     }
 
     function hideCheckpointBanner() {
+      completedNextAction = null;
       if (bannerEl) bannerEl.hidden = true;
     }
 
@@ -224,12 +275,11 @@
           <div class="s1-player-markers" data-player-markers hidden aria-label="知识点时间分段"></div>
           <div class="s1-autopause-banner" id="s1-autopause-banner" hidden>
             <div class="s1-ap-copy">
-              <strong data-ap-title>本段知识点已播完</strong>
-              <span>建议先完成下方总结回顾与随堂练习，再进入下一段。</span>
+              <strong data-ap-title></strong>
             </div>
             <div class="s1-ap-actions">
-              <button type="button" class="s1-btn s1-btn-primary s1-btn-sm" data-ap-quiz>去做随堂练习</button>
-              <button type="button" class="s1-btn s1-btn-sm" data-ap-next>继续下一知识点</button>
+              <button type="button" class="s1-btn s1-btn-primary s1-btn-sm" data-ap-quiz>做随堂练习</button>
+              <button type="button" class="s1-btn s1-btn-sm" data-ap-next>继续播放</button>
               <button type="button" class="s1-btn s1-btn-sm" data-ap-replay>重播本段</button>
             </div>
           </div>
@@ -247,8 +297,16 @@
         options.onCheckpointQuiz?.(tracker.getChapter());
       });
       container.querySelector?.('[data-ap-next]')?.addEventListener('click', () => {
+        const mode = bannerEl?.dataset?.apMode || 'paused';
+        const customNext = completedNextAction;
         hideCheckpointBanner();
-        options.onCheckpointNext?.(tracker.getChapter());
+        if (mode === 'completed') {
+          if (customNext) customNext();
+          else options.onCheckpointNext?.(tracker.getChapter());
+        } else {
+          play();
+          options.onCheckpointContinue?.(tracker.getChapter());
+        }
       });
       container.querySelector?.('[data-ap-replay]')?.addEventListener('click', () => {
         const ch = tracker.getChapter();
@@ -329,6 +387,8 @@
       getCurrentTime,
       setChapters,
       setAutoPause,
+      showCompletedBanner,
+      hideCheckpointBanner,
       onTimeUpdate(cb) { if (typeof cb === 'function') timeListeners.push(cb); },
       onChapterEnd(cb) { if (typeof cb === 'function') endListeners.push(cb); },
       onStateChange(cb) { if (typeof cb === 'function') stateListeners.push(cb); },

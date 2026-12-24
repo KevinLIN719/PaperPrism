@@ -1,9 +1,9 @@
 name: Validate reader
 on:
   push:
-    branches: [master, 'codex/**']
+    branches: [main, master, 'codex/**']
   pull_request:
-    branches: [master]
+    branches: [main, master]
 env:
   PYTHONUTF8: "1"
 permissions:
