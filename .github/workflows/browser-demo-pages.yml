@@ -2,7 +2,7 @@ name: Deploy browser demo
 on:
   workflow_dispatch:
   push:
-    branches: [master]
+    branches: [main, master]
     paths:
       - 'browser-demo/dist/**'
       - '.github/workflows/browser-demo-pages.yml'
